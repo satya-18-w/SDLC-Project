@@ -1,14 +1,16 @@
-import Streamlit as st
+import streamlit as st
 from src.sdlc.LLMS.groq_llm import GroqLLM
 from src.sdlc.LLMS.gemini_llm import GeminiLLM
 from src.sdlc.ui.uiconfigfile import Config
-from src.sdlc.utils.constants import Constants
+import src.sdlc.utils.constants as const
 from src.sdlc.STATE.state import UserStoryList
-import os
+from src.sdlc.GRAPH.graph_builder import GraphBuilder
+from src.sdlc.GRAPH.graph_executor import GraphExecutor
 from dotenv import load_dotenv
+import os
 
 def initialize_session():
-    st.session_state.stage=Constants.PROJECT_INITILIZATION
+    st.session_state.stage=const.PROJECT_INITILIZATION
     st.session_state.project_name=""
     st.session_state.requirements=""
     st.session_state.task_id=""
@@ -130,7 +132,7 @@ def load_app():
             project_name=st.text_input("Enter your Project Name :",value=st.session_state.get["project_name"])
             st.session_state["project_name"]=project_name
             
-            if st.session_state.stage==Constants.PROJECT_INITIALIOZATION:
+            if st.session_state.stage==const.PROJECT_INITIALIOZATION:
                 if st.button("🚀 Let's Start"):
                     if not project_name:
                         st.error("Error: Please Enter your Project Name")
@@ -139,12 +141,12 @@ def load_app():
                     graph_response=graph_executor.start_workflow(project_name)
                     st.session_state.task_id=graph_response["task_id"]
                     st.session_state.state=graph_response["state"]
-                    st.session_state.stage = Constants.REQUIREMENT_COLLECTION
+                    st.session_state.stage = const.REQUIREMENT_COLLECTION
                     st.rerun()
                     
                     
             # If stage has progressed belond initialization , show requirements input and details
-            if st.session_state.stage in [Constants.REQUIREMENT_COLLECTION,Constants.GENERATE_USER_STORIES]:
+            if st.session_state.stage in [const.REQUIREMENT_COLLECTION,const.GENERATE_USER_STORIES]:
                 requirements_input=st.text_area(
                     "Enter the requirements. Write each requirement in a new line",
                     value="\n".join(st.session_state.get("requirements",[]))
@@ -166,8 +168,306 @@ def load_app():
                             
                             
                         graph_response=graph_executor.generate_stories(st.session_state.task_id,requirements)
-                        st.session_state.stage=Constants.GENERATE_USER_STORIES
+                        st.session_state.stage=const.GENERATE_USER_STORIES
                         st.session_state.state=graph_response["state"]
                         st.rerun()
                         
+                        
+                        
+                        
+                        
+        # Tab 2 ---------------------------------------------------User Stories---------------------------------------------------
+        with tabs[1]:
+            st.header("User stories")
+            if "user stories" in st.session_state:
+                user_story_list=st.session_state["user_stories"]                        
+                
+                st.divider()
+                
+                st.subheader("Generate User Stories")
+                
+                if isinstance(user_story_list,UserStoryList):
+                    for story in user_story_list.user_stories:
+                        unique_id=f"US-{story.id:03}"
+                        with st.container():
+                            st.markdown(f"#### {story.title}"({unique_id}))
+                            st.write(f"**Priority:** {story.priority}")
+                            st.write(f"**Description:** {story.description}")
+                            st.write(f"**Acceptance Criteria:**")
+                            st.markdown(story.acceptance_criteria.replace("\n", "<br>"), unsafe_allow_html=True)
+                            st.divider()
+                            
+                            
+                            
+            # User Story Review Stage.
+            if st.session_state.stage == const.GENERATE_USER_STORIES:
+                st.subheader("Review User Stories")
+                feedback_text = st.text_area("Provide feedback for improving the user stories (optional):")
+                col1, col2 = st.columns(2)
+                with col1:
+                    if st.button("✅ Approve User Stories"):
+                        st.success("✅ User stories approved.")
+                        graph_response = graph_executor.graph_review_flow(
+                            st.session_state.task_id, status="approved", feedback=None,  review_type=const.REVIEW_USER_STORIES
+                        )
+                        st.session_state.state = graph_response["state"]
+                        st.session_state.stage = const.CREATE_DESIGN_DOC
+                        
+                        ## For Testing
+                        # st.session_state.stage = const.CODE_GENERATION
+                        
+                        
+                with col2:
+                    if st.button("✍️ Give User Stories Feedback"):
+                        if not feedback_text.strip():
+                            st.warning("⚠️ Please enter feedback before submitting.")
+                        else:
+                            st.info("🔄 Sending feedback to revise user stories.")
+                            graph_response = graph_executor.graph_review_flow(
+                                st.session_state.task_id, status="feedback", feedback=feedback_text.strip(),review_type=const.REVIEW_USER_STORIES
+                            )
+                            st.session_state.state = graph_response["state"]
+                            st.session_state.stage = const.GENERATE_USER_STORIES
+                            st.rerun()
+            else:
+                st.info("User stories generation pending or not reached yet.")
+
+        # ---------------- Tab 3: Design Documents ----------------
+        with tabs[2]:
+            st.header("Design Documents")
+            if st.session_state.stage == const.CREATE_DESIGN_DOC:
+                
+                graph_response = graph_executor.get_updated_state(st.session_state.task_id)
+                st.session_state.state = graph_response["state"]
+                
+                if "design_documents" in st.session_state.state:
+                    design_doc = st.session_state.state["design_documents"]        
+                    st.subheader("Functional Design Document")
+                    st.markdown(design_doc.get("functional", "No functional design document available."))
+                    st.subheader("Technical Design Document")
+                    st.markdown(design_doc.get("technical", "No technical design document available."))
+                
+                # Design Document Review Stage.
+                st.divider()
+                st.subheader("Review Design Documents")
+                feedback_text = st.text_area("Provide feedback for improving the design documents (optional):")
+                col1, col2 = st.columns(2)
+                with col1:
+                    if st.button("✅ Approve Design Documents"):
+                        st.success("✅ Design documents approved.")
+                        graph_response = graph_executor.graph_review_flow(
+                            st.session_state.task_id, status="approved", feedback=None,  review_type=const.REVIEW_DESIGN_DOCUMENTS
+                        )
+                        st.session_state.state = graph_response["state"]
+                        st.session_state.stage = const.CODE_GENERATION
+                        
+                with col2:
+                    if st.button("✍️ Give Design Documents Feedback"):
+                        if not feedback_text.strip():
+                            st.warning("⚠️ Please enter feedback before submitting.")
+                        else:
+                            st.info("🔄 Sending feedback to revise design documents.")
+                            graph_response = graph_executor.graph_review_flow(
+                                st.session_state.task_id, status="feedback", feedback=feedback_text.strip(),review_type=const.REVIEW_DESIGN_DOCUMENTS
+                            )
+                            st.session_state.state = graph_response["state"]
+                            st.session_state.stage = const.CREATE_DESIGN_DOC
+                            st.rerun()
+                    
+            else:
+                st.info("Design document generation pending or not reached yet.")
+
+        # ---------------- Tab 4: Coding ----------------
+        with tabs[3]:
+            st.header("Code Genearation")
+            if st.session_state.stage in [const.CODE_GENERATION, const.SECURITY_REVIEW]:
+                
+                graph_response = graph_executor.get_updated_state(st.session_state.task_id)
+                st.session_state.state = graph_response["state"]
+                        
+                if "code_generated" in st.session_state.state:
+                    code_generated = st.session_state.state["code_generated"]        
+                    st.subheader("Code Files")
+                    st.markdown(code_generated)
+                    st.divider()
+                    
+                if st.session_state.stage == const.CODE_GENERATION:  
+                        review_type = const.REVIEW_CODE
+                elif st.session_state.stage == const.SECURITY_REVIEW:
+                      if "security_recommendations" in st.session_state.state:
+                        security_recommendations = st.session_state.state["security_recommendations"]        
+                        st.subheader("Security Recommendations")
+                        st.markdown(security_recommendations)
+                        review_type = const.REVIEW_SECURITY_RECOMMENDATIONS
+                
+                # Code Review Stage.
+                st.divider()
+                st.subheader("Review Details")
+                
+                if st.session_state.stage == const.CODE_GENERATION:
+                    feedback_text = st.text_area("Provide feedback (optional):")
+                    
+                col1, col2 = st.columns(2)
+                with col1:
+                    if st.button("✅ Approve Code"):
+                        graph_response = graph_executor.graph_review_flow(
+                            st.session_state.task_id, status="approved", feedback=None, review_type=review_type
+                        )
+                        st.session_state.state = graph_response["state"]
+                        if st.session_state.stage == const.CODE_GENERATION:
+                            st.session_state.stage = const.SECURITY_REVIEW
+                            st.rerun()
+                        elif st.session_state.stage == const.SECURITY_REVIEW:
+                            st.session_state.stage = const.WRITE_TEST_CASES
+                            
+                with col2:
+                    if st.session_state.stage == const.SECURITY_REVIEW:
+                        if st.button("✍️ Implment Security Recommendations"):
+                            st.info("🔄 Sending feedback to revise code generation.")
+                            graph_response = graph_executor.graph_review_flow(
+                                st.session_state.task_id, status="feedback", feedback=None, review_type=review_type
+                            )
+                            st.session_state.state = graph_response["state"]
+                            st.session_state.stage = const.CODE_GENERATION
+                            st.rerun()
+                    else:
+                        if st.button("✍️ Give Feedback"):
+                            if not feedback_text.strip():
+                                st.warning("⚠️ Please enter feedback before submitting.")
+                            else:
+                                st.info("🔄 Sending feedback to revise code generation.")
+                                graph_response = graph_executor.graph_review_flow(
+                                    st.session_state.task_id, status="feedback", feedback=feedback_text.strip(),review_type=review_type
+                                )
+                                st.session_state.state = graph_response["state"]
+                                st.session_state.stage = const.CODE_GENERATION
+                                st.rerun()
+                    
+            else:
+                st.info("Code generation pending or not reached yet.")
+                
+        # ---------------- Tab 5: Test Cases ----------------
+        with tabs[4]:
+            st.header("Test Cases")
+            if st.session_state.stage == const.WRITE_TEST_CASES:
+                
+                graph_response = graph_executor.get_updated_state(st.session_state.task_id)
+                st.session_state.state = graph_response["state"]
+                
+                if "test_cases" in st.session_state.state:
+                    test_cases = st.session_state.state["test_cases"]        
+                    st.markdown(test_cases)
+                
+                # Test Cases Review Stage.
+                st.divider()
+                st.subheader("Review Test Cases")
+                feedback_text = st.text_area("Provide feedback for improving the test cases (optional):")
+                col1, col2 = st.columns(2)
+                with col1:
+                    if st.button("✅ Approve Test Cases"):
+                        st.success("✅ Test cases approved.")
+                        graph_response = graph_executor.graph_review_flow(
+                            st.session_state.task_id, status="approved", feedback=None,  review_type=const.REVIEW_TEST_CASES
+                        )
+                        st.session_state.state = graph_response["state"]
+                        st.session_state.stage = const.QA_TESTING
+                        
+                with col2:
+                    if st.button("✍️ Give Test Cases Feedback"):
+                        if not feedback_text.strip():
+                            st.warning("⚠️ Please enter feedback before submitting.")
+                        else:
+                            st.info("🔄 Sending feedback to revise test cases.")
+                            graph_response = graph_executor.graph_review_flow(
+                                st.session_state.task_id, status="feedback", feedback=feedback_text.strip(),review_type=const.REVIEW_TEST_CASES
+                            )
+                            st.session_state.state = graph_response["state"]
+                            st.session_state.stage = const.WRITE_TEST_CASES
+                            st.rerun()
+                    
+            else:
+                st.info("Test Cases generation pending or not reached yet.")
+                
+        # ---------------- Tab 6: QA Testing ----------------
+        with tabs[5]:
+            st.header("QA Testing")
+            if st.session_state.stage == const.QA_TESTING:
+                
+                graph_response = graph_executor.get_updated_state(st.session_state.task_id)
+                st.session_state.state = graph_response["state"]
+                
+                if "qa_testing_comments" in st.session_state.state:
+                    qa_testing = st.session_state.state["qa_testing_comments"]        
+                    st.markdown(qa_testing)
+                
+                # QA Testing Review Stage.
+                st.divider()
+                st.subheader("Review QA Testing Comments")
+                col1, col2 = st.columns(2)
+                with col1:
+                    if  st.button("✅ Approve Testing"):
+                        st.success("✅ QA Testing approved.")
+                        graph_response = graph_executor.graph_review_flow(
+                            st.session_state.task_id, status="approved", feedback=None,  review_type=const.REVIEW_QA_TESTING
+                        )
+                        st.session_state.state = graph_response["state"]
+                        st.session_state.stage = const.DEPLOYMENT
+                        
+                with col2:
+                    if  st.button("✍️ Fix testing issues"):
+                        st.info("🔄 Sending feedback to revise code.")
+                        graph_response = graph_executor.graph_review_flow(
+                            st.session_state.task_id, status="feedback", feedback=feedback_text.strip(),review_type=const.REVIEW_QA_TESTING
+                        )
+                        st.session_state.state = graph_response["state"]
+                        st.session_state.stage = const.CODE_GENERATION
+                        st.rerun()
+                    
+            else:
+                st.info("QA Testing Report generation pending or not reached yet.")
+                
+        # ---------------- Tab 7: Deployment ----------------
+        with tabs[6]:
+            st.header("Deployment")
+            if st.session_state.stage == const.DEPLOYMENT:
+                
+                graph_response = graph_executor.get_updated_state(st.session_state.task_id)
+                st.session_state.state = graph_response["state"]
+                
+                if "deployment_feedback" in st.session_state.state:
+                    deployment_feedback = st.session_state.state["deployment_feedback"]        
+                    st.markdown(deployment_feedback)
+                    st.session_state.stage = const.ARTIFACTS
+                                
+            else:
+                st.info("Deplopment verification pending or not reached yet.")
+                
+        # ---------------- Tab 8: Artifacts ----------------
+        with tabs[7]:
+            st.header("Artifacts")
+            if "artifacts" in st.session_state.state and st.session_state.state["artifacts"]:
+                st.subheader("Download Artifacts")
+                for artifact_name, artifact_path in st.session_state.state["artifacts"].items():
+                    if artifact_path:
+                        try:
+                            with open(artifact_path, "rb") as f:
+                                file_bytes = f.read()
+                            st.download_button(
+                                label=f"Download {artifact_name}",
+                                data=file_bytes,
+                                file_name=os.path.basename(artifact_path),
+                                mime="application/octet-stream"
+                            )
+                        except Exception as e:
+                            st.error(f"Error reading {artifact_name}: {e}")
+                    else:
+                        st.info(f"{artifact_name} not available.")
+            else:
+                st.info("No artifacts generated yet.")
+
+    except Exception as e:
+        raise ValueError(f"Error occured with Exception : {e}")
+     
+
+                    
                         
