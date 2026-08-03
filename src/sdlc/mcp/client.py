@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from src.sdlc.mcp.registry import REGISTRY, ServerConfig
+from src.sdlc.observability.tracing import get_tracer
+
+_tracer = get_tracer()
 
 
 @dataclass
@@ -41,26 +44,29 @@ class MCPClient:
     async def call_tool(
         self, server: str, tool: str, args: dict, *, env_overrides: dict[str, str] | None = None
     ) -> ToolResult:
-        config = self.registry.get(server)
-        if config is None:
-            return ToolResult(ok=False, error=f"Unknown MCP server: {server!r}")
-        if tool not in config.allowed_tools:
-            return ToolResult(ok=False, error=f"Tool {tool!r} is not allowed for server {server!r}")
+        with _tracer.start_as_current_span(
+            "mcp.call_tool", attributes={"mcp.server": server, "mcp.tool": tool}
+        ):
+            config = self.registry.get(server)
+            if config is None:
+                return ToolResult(ok=False, error=f"Unknown MCP server: {server!r}")
+            if tool not in config.allowed_tools:
+                return ToolResult(ok=False, error=f"Tool {tool!r} is not allowed for server {server!r}")
 
-        try:
-            from mcp import ClientSession, StdioServerParameters
-            from mcp.client.stdio import stdio_client
+            try:
+                from mcp import ClientSession, StdioServerParameters
+                from mcp.client.stdio import stdio_client
 
-            env = {**os.environ, **(env_overrides or {})}
-            params = StdioServerParameters(command=config.command, args=list(config.args), env=env)
-            async with stdio_client(params) as (read, write):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    result = await session.call_tool(tool, args)
-                    return ToolResult(
-                        ok=not getattr(result, "is_error", False),
-                        data=getattr(result, "structured_content", None)
-                        or [c.model_dump() for c in getattr(result, "content", [])],
-                    )
-        except Exception as e:  # noqa: BLE001 - surface as an operational ToolResult, never a silent fallback
-            return ToolResult(ok=False, error=str(e))
+                env = {**os.environ, **(env_overrides or {})}
+                params = StdioServerParameters(command=config.command, args=list(config.args), env=env)
+                async with stdio_client(params) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        result = await session.call_tool(tool, args)
+                        return ToolResult(
+                            ok=not getattr(result, "is_error", False),
+                            data=getattr(result, "structured_content", None)
+                            or [c.model_dump() for c in getattr(result, "content", [])],
+                        )
+            except Exception as e:  # noqa: BLE001 - surface as an operational ToolResult, never a silent fallback
+                return ToolResult(ok=False, error=str(e))

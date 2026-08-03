@@ -9,11 +9,15 @@ from pathlib import Path
 
 from loguru import logger
 
+from src.sdlc.audit.service import record_audit_event
+from src.sdlc.observability.tracing import get_tracer
 from src.sdlc.sandbox.base import SandboxUnavailableError
 from src.sdlc.sandbox.results import SandboxResult, TestCaseResult, parse_junit_xml
 from src.sdlc.STATE.state import SDLCState, new_state
 from src.sdlc.utils import constants as C
 from src.sdlc.utils.Utility import Utility
+
+_tracer = get_tracer()
 
 
 class CodingNode:
@@ -98,7 +102,15 @@ class CodingNode:
                 path = checkout / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content or "", encoding="utf-8")
-            return asyncio.run(self.sandbox.run(task_id, cmd, checkout))
+            with _tracer.start_as_current_span(
+                "sandbox.run",
+                attributes={
+                    "task_id": task_id,
+                    "sandbox_backend": type(self.sandbox).__name__,
+                    "cmd": " ".join(cmd)[:200],
+                },
+            ):
+                return asyncio.run(self.sandbox.run(task_id, cmd, checkout))
 
     def _run_tests_in_sandbox(self, state: SDLCState, code: str, test_cases: str):
         """Returns `(exit_code, cases, stdout, stderr)` from a real sandboxed
@@ -585,12 +597,22 @@ Provide results in the format:
         )
 
         if not result.get("ok"):
+            record_audit_event(
+                owner_sub=state.get("owner_sub", ""),
+                event_type="github_publish",
+                detail={"repo": repo, "ok": False, "error": result.get("error")},
+            )
             return new_state(
                 state,
                 deployment_status="failed",
                 deployment_feedback=f"GitHub publish failed: {result.get('error')}",
                 **{C.NEXT_NODE: C.DOWNLOAD_ARTIFACTS},
             )
+        record_audit_event(
+            owner_sub=state.get("owner_sub", ""),
+            event_type="github_publish",
+            detail={"repo": repo, "ok": True, "branch": result.get("branch"), "pr_url": result.get("pr_url")},
+        )
         return new_state(
             state,
             deployment_status="success",

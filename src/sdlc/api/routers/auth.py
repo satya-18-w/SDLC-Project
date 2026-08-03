@@ -8,6 +8,8 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from src.sdlc.api.config import Settings, get_settings
+from src.sdlc.api.rate_limit import limiter
+from src.sdlc.audit.service import write_audit_event
 from src.sdlc.AUTH.deps import OAUTH_PENDING_COOKIE, SESSION_COOKIE, SessionService, require_user
 from src.sdlc.AUTH.oauth import GoogleOAuthClient, generate_opaque_token, generate_pkce_pair
 from src.sdlc.AUTH.schemas import UserProfile
@@ -26,7 +28,8 @@ def _oauth_client(settings: Settings) -> GoogleOAuthClient:
 
 
 @router.get("/auth/login", summary="Redirect to Google's OAuth consent screen")
-def login(settings: Settings = Depends(get_settings)) -> RedirectResponse:
+@limiter.limit("10/minute")
+def login(request: Request, settings: Settings = Depends(get_settings)) -> RedirectResponse:
     state = generate_opaque_token()
     nonce = generate_opaque_token()
     pkce = generate_pkce_pair()
@@ -47,6 +50,7 @@ def login(settings: Settings = Depends(get_settings)) -> RedirectResponse:
 
 
 @router.get("/auth/callback", summary="Google OAuth callback")
+@limiter.limit("10/minute")
 def callback(
     request: Request,
     code: str,
@@ -72,6 +76,7 @@ def callback(
         picture=claims.get("picture"),
     )
     session = SessionService(db).create_session(user, settings.session_ttl_seconds)
+    write_audit_event(db, owner_sub=user.sub, event_type="login")
 
     response = RedirectResponse(f"{settings.frontend_url}/dashboard", status_code=302)
     response.delete_cookie(OAUTH_PENDING_COOKIE)
@@ -90,6 +95,9 @@ def callback(
 def logout(request: Request, response: Response, db: Session = Depends(get_db)) -> None:
     session_id = request.cookies.get(SESSION_COOKIE)
     if session_id:
+        session = SessionService(db).get_active(session_id)
+        if session is not None:
+            write_audit_event(db, owner_sub=session.user.sub, event_type="logout")
         SessionService(db).revoke(session_id)
     response.delete_cookie(SESSION_COOKIE)
 

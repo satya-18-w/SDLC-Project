@@ -3,7 +3,6 @@
 import * as React from "react";
 import { motion } from "framer-motion";
 import { ArrowUp, Paperclip, Sparkles, Command } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
@@ -52,7 +51,7 @@ export function PromptComposer({
     autoResize();
   }, [value, autoResize]);
 
-  const useSuggested = (text: string) => {
+  const applySuggestion = (text: string) => {
     setValue(text);
     ref.current?.focus();
     autoResize();
@@ -132,7 +131,7 @@ export function PromptComposer({
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.2 + i * 0.08 }}
-                onClick={() => useSuggested(`I want to build ${p.title}. ${p.hint}.`)}
+                onClick={() => applySuggestion(`I want to build ${p.title}. ${p.hint}.`)}
                 className="group rounded-xl border bg-card p-3.5 text-left transition-all hover:border-primary/40 hover:shadow-sm"
               >
                 <span className="flex items-center gap-1.5 text-sm font-medium text-foreground group-hover:text-primary">

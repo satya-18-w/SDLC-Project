@@ -15,6 +15,7 @@ from src.sdlc.mcp.connection import resolve_github_token
 from src.sdlc.mcp.fake import FakeGitHubToolCaller
 from src.sdlc.memory.embeddings import Embedder, GeminiEmbedder, MockEmbedder
 from src.sdlc.memory.service import MemoryService
+from src.sdlc.observability.cost import TrackedLLM
 from src.sdlc.sandbox.base import SandboxRunner
 from src.sdlc.sandbox.docker_sandbox import Sandbox
 from src.sdlc.sandbox.local_sandbox import LocalSubprocessSandbox
@@ -28,12 +29,14 @@ _memory_service: Optional[MemoryService] = None
 def build_llm_from_settings(settings: Settings):
     if settings.mock_llm:
         logger.warning("Using MOCK LLM - responses are not real.")
-        return MockLLM()
-    return build_llm(
-        provider=settings.llm_provider,
-        model=settings.llm_model,
-        api_key=settings.llm_api_key,
-    )
+        llm = MockLLM()
+    else:
+        llm = build_llm(
+            provider=settings.llm_provider,
+            model=settings.llm_model,
+            api_key=settings.llm_api_key,
+        )
+    return TrackedLLM(llm)
 
 
 def build_github_tool_caller(settings: Settings) -> ToolCaller:

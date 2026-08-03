@@ -5,14 +5,18 @@ import uuid
 
 from loguru import logger
 
+from src.sdlc.audit.service import record_audit_event
 from src.sdlc.cache.redis_cache import (
     delete_from_store,
     get_state_from_store,
     list_task_ids_from_store,
     save_state_to_store,
 )
+from src.sdlc.observability.tracing import get_tracer
 from src.sdlc.STATE.state import SDLCState
 from src.sdlc.utils import constants as C
+
+_tracer = get_tracer()
 
 
 class GraphExecutor:
@@ -52,23 +56,26 @@ class GraphExecutor:
         github_repo: str | None = None,
     ) -> dict:
         task_id = f"{owner_sub}:sdlc-{uuid.uuid4().hex[:12]}"
-        thread = self.get_thread(task_id)
+        with _tracer.start_as_current_span(
+            "graph.start_workflow", attributes={"owner_sub": owner_sub, "task_id": task_id}
+        ):
+            thread = self.get_thread(task_id)
 
-        initial = {
-            "owner_sub": owner_sub,
-            "project_name": project_name,
-            "requirements": requirements or [],
-            "github_repo": github_repo,
-            C.NEXT_NODE: C.GET_USER_REQUIREMENTS,
-        }
+            initial = {
+                "owner_sub": owner_sub,
+                "project_name": project_name,
+                "requirements": requirements or [],
+                "github_repo": github_repo,
+                C.NEXT_NODE: C.GET_USER_REQUIREMENTS,
+            }
 
-        # First stream reaches the `get_user_requirements` interrupt and stops.
-        state = None
-        for event in self.graph.stream(initial, thread, stream_mode="values"):
-            state = event
+            # First stream reaches the `get_user_requirements` interrupt and stops.
+            state = None
+            for event in self.graph.stream(initial, thread, stream_mode="values"):
+                state = event
 
-        self._persist(task_id)
-        return {"task_id": task_id, "state": self._serialize(state)}
+            self._persist(task_id)
+            return {"task_id": task_id, "state": self._serialize(state)}
 
     # ------------------------------------------------------------------
     # User input / reviews
@@ -101,6 +108,12 @@ class GraphExecutor:
             raise ValueError(f"Unknown task_id: {task_id}")
 
         self._apply_review(state, review_type, status, feedback)
+        record_audit_event(
+            owner_sub=owner_sub,
+            event_type="review_decision",
+            task_id=task_id,
+            detail={"review_type": review_type, "status": status, "has_feedback": bool(feedback)},
+        )
         return self._update_and_resume(task_id, state, self.REVIEW_NODE_MAP[review_type])
 
     # ------------------------------------------------------------------
@@ -165,16 +178,19 @@ class GraphExecutor:
             state[exhausted_key] = False
 
     def _update_and_resume(self, task_id: str, state: SDLCState, as_node: str) -> dict:
-        thread = self.get_thread(task_id)
-        self.graph.update_state(thread, dict(state), as_node=as_node)
+        with _tracer.start_as_current_span(
+            "graph.advance", attributes={"task_id": task_id, "as_node": as_node}
+        ):
+            thread = self.get_thread(task_id)
+            self.graph.update_state(thread, dict(state), as_node=as_node)
 
-        last_state = None
-        for event in self.graph.stream(None, thread, stream_mode="values"):
-            logger.debug(f"Event received: {event}")
-            last_state = event
+            last_state = None
+            for event in self.graph.stream(None, thread, stream_mode="values"):
+                logger.debug(f"Event received: {event}")
+                last_state = event
 
-        self._persist(task_id)
-        return {"task_id": task_id, "state": self._serialize(last_state)}
+            self._persist(task_id)
+            return {"task_id": task_id, "state": self._serialize(last_state)}
 
     def _persist(self, task_id: str) -> None:
         state = self.graph.get_state(self.get_thread(task_id)).values
@@ -209,13 +225,16 @@ class GraphExecutor:
         thread = self.get_thread(task_id)
         live = self.graph.get_state(thread).values
         if not live:
-            as_node = stored.get(C.NEXT_NODE)
-            if not as_node:
-                raise LookupError(
-                    f"No pending interrupt recorded for {task_id!r}; cannot resume."
-                )
-            self.graph.update_state(thread, dict(stored), as_node=as_node)
-            live = self.graph.get_state(thread).values
+            with _tracer.start_as_current_span(
+                "graph.rehydrate_checkpoint", attributes={"task_id": task_id}
+            ):
+                as_node = stored.get(C.NEXT_NODE)
+                if not as_node:
+                    raise LookupError(
+                        f"No pending interrupt recorded for {task_id!r}; cannot resume."
+                    )
+                self.graph.update_state(thread, dict(stored), as_node=as_node)
+                live = self.graph.get_state(thread).values
 
         return {"task_id": task_id, "state": self._serialize(live)}
 

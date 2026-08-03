@@ -40,6 +40,11 @@ export function ReviewCard({
   const [mode, setMode] = React.useState<"idle" | "feedback" | "edit">("idle");
   const [feedback, setFeedback] = React.useState("");
   const [edited, setEdited] = React.useState(review.content);
+  // Frozen once per mount via lazy useState initial state (React's blessed
+  // one-time-impure-call mechanism) rather than read fresh on every render -
+  // Date.now() directly in the render body, or inside useMemo, is flagged as
+  // an impure call (react-hooks/purity).
+  const [mountedAt] = React.useState(() => Date.now());
 
   const isRequirements = review.type === "requirements";
 
@@ -73,7 +78,7 @@ export function ReviewCard({
           <div>
             <p className="text-sm font-semibold text-foreground">{review.title}</p>
             <p className="text-xs text-muted-foreground">
-              {review.agent} agent · {formatRelativeTime(review.resolvedAt ?? Date.now())}
+              {review.agent} agent · {formatRelativeTime(review.resolvedAt ?? mountedAt)}
             </p>
           </div>
         </div>

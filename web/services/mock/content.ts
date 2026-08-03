@@ -23,7 +23,6 @@ function seeded(seed: string): () => number {
 const pick = <T,>(rng: () => number, arr: T[]): T => arr[Math.floor(rng() * arr.length)];
 
 function codeSample(projectName: string, slug: string, rng: () => number): string {
-  const module = slug.replace(/-/g, "_");
   const entity = pick(rng, ["Product", "Order", "InventoryItem", "Shipment", "Customer"]);
   const route = pick(rng, ["items", "products", "orders", "inventory", "shipments"]);
   return `from fastapi import FastAPI, Depends, HTTPException, status
@@ -97,44 +96,6 @@ def delete_${entity.toLowerCase()}(id: str) -> None:
     if id not in _inventory:
         raise HTTPException(status_code=404, detail="${entity} not found")
     del _inventory[id]
-`;
-}
-
-function testSample(slug: string, rng: () => number): string {
-  const module = slug.replace(/-/g, "_");
-  const fn = pick(rng, ["create_inventory_entry", "list_inventory", "update_stock", "find_low_stock"]);
-  return `import pytest
-from fastapi.testclient import TestClient
-from app.main import app
-
-client = TestClient(app)
-
-
-@pytest.fixture
-def auth_headers() -> dict[str, str]:
-    return {"Authorization": "Bearer test-token"}
-
-
-class TestInventoryApi:
-    def test_${fn}_returns_201(self, auth_headers) -> None:
-        payload = {"name": "Wireless Keyboard", "sku": "KB-001", "quantity": 24, "price": 59.99}
-        res = client.post("/inventory", json=payload, headers=auth_headers)
-        assert res.status_code == 201
-        body = res.json()
-        assert body["name"] == "Wireless Keyboard"
-        assert body["id"].startswith("inv-")
-
-    def test_${fn}_validates_negative_price(self, auth_headers) -> None:
-        res = client.post(
-            "/inventory",
-            json={"name": "Bad", "sku": "X", "quantity": 0, "price": -5},
-            headers=auth_headers,
-        )
-        assert res.status_code == 422
-
-    def test_get_missing_item_returns_404(self, auth_headers) -> None:
-        res = client.get("/inventory/inv-999999", headers=auth_headers)
-        assert res.status_code == 404
 `;
 }
 

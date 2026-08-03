@@ -26,6 +26,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = React.useState<UserProfile | null>(null);
   const [loading, setLoading] = React.useState(true);
 
+  // One-time hydration from localStorage, which isn't available during SSR -
+  // this has to be an effect (can't be a lazy useState initializer without a
+  // server/client markup mismatch on first paint).
+  /* eslint-disable react-hooks/set-state-in-effect */
   React.useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -35,6 +39,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
     setLoading(false);
   }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   const signIn = React.useCallback((u: UserProfile) => {
     setUser(u);

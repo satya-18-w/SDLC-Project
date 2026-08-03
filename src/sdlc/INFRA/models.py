@@ -111,3 +111,19 @@ class MemoryFact(Base):
     content: Mapped[str] = mapped_column(Text)
     embedding: Mapped[str] = mapped_column(Text)  # JSON-encoded list[float]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class AuditLog(Base):
+    """Append-only trail of security-relevant events (docs/SECURITY.md §8):
+    review decisions, GitHub publishes, artifact downloads, and auth events.
+    Never write raw secrets/tokens/code into `detail` - it's for decisions
+    and outcomes, not payloads."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    owner_sub: Mapped[str] = mapped_column(String(255), index=True)
+    event_type: Mapped[str] = mapped_column(String(64), index=True)
+    task_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    detail: Mapped[str] = mapped_column(Text, default="{}")  # JSON-encoded
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)

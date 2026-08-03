@@ -86,6 +86,17 @@ def test_health():
     assert r.json()["status"] == "ok"
 
 
+def test_usage_route_requires_auth_and_returns_a_snapshot():
+    anon = TestClient(app)
+    assert anon.get("/api/v1/usage").status_code == 401
+
+    r = client.get("/api/v1/usage")
+    assert r.status_code == 200
+    body = r.json()
+    assert "call_count" in body
+    assert "estimated_prompt_tokens" in body
+
+
 def test_workflow_routes_require_auth():
     anon = TestClient(app)
     r = anon.post("/api/v1/workflow/start", json={"project_name": "X"})

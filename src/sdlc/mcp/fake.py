@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from src.sdlc.mcp.client import ToolResult
 from src.sdlc.mcp.registry import REGISTRY
+from src.sdlc.observability.tracing import get_tracer
+
+_tracer = get_tracer()
 
 
 class FakeGitHubToolCaller:
@@ -21,16 +24,19 @@ class FakeGitHubToolCaller:
     async def call_tool(
         self, server: str, tool: str, args: dict, *, env_overrides: dict[str, str] | None = None
     ) -> ToolResult:
-        config = REGISTRY.get(server)
-        if config is None:
-            return ToolResult(ok=False, error=f"Unknown MCP server: {server!r}")
-        if tool not in config.allowed_tools:
-            return ToolResult(ok=False, error=f"Tool {tool!r} is not allowed for server {server!r}")
+        with _tracer.start_as_current_span(
+            "mcp.call_tool", attributes={"mcp.server": server, "mcp.tool": tool, "mcp.transport": "fake"}
+        ):
+            config = REGISTRY.get(server)
+            if config is None:
+                return ToolResult(ok=False, error=f"Unknown MCP server: {server!r}")
+            if tool not in config.allowed_tools:
+                return ToolResult(ok=False, error=f"Tool {tool!r} is not allowed for server {server!r}")
 
-        handler = getattr(self, f"_{tool}", None)
-        if handler is None:
-            return ToolResult(ok=False, error=f"Fake transport has no handler for tool {tool!r}")
-        return handler(args)
+            handler = getattr(self, f"_{tool}", None)
+            if handler is None:
+                return ToolResult(ok=False, error=f"Fake transport has no handler for tool {tool!r}")
+            return handler(args)
 
     def _list_repositories(self, args: dict) -> ToolResult:
         return ToolResult(ok=True, data=list(self.repos.values()))

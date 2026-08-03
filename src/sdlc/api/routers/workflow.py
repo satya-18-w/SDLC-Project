@@ -4,15 +4,19 @@ from __future__ import annotations
 import asyncio
 import json
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy.orm import Session
 
+from src.sdlc.api.rate_limit import limiter
 from src.sdlc.AUTH.deps import require_user
+from src.sdlc.audit.service import write_audit_event
 from src.sdlc.FORMAT.sdlc_response import SDLCResponse
 from src.sdlc.FORMAT.sdlc_request import RequirementInput, ReviewInput, SDLCRequest
 from src.sdlc.GRAPH.graph_builder import GraphBuilder
 from src.sdlc.GRAPH.graph_executor import GraphExecutor
 from src.sdlc.api.dependencies import get_executor
+from src.sdlc.INFRA.db import get_db
 from src.sdlc.INFRA.models import User
 from src.sdlc.utils import constants as C
 
@@ -43,7 +47,9 @@ def _raise_for(e: Exception) -> None:
 
 
 @router.post("/start", response_model=SDLCResponse, summary="Start an SDLC workflow")
+@limiter.limit("20/minute")
 def start_workflow(
+    request: Request,
     body: SDLCRequest,
     user: User = Depends(require_user),
     executor: GraphExecutor = Depends(get_executor),
@@ -162,6 +168,7 @@ def download_artifact(
     artifact: str,
     user: User = Depends(require_user),
     executor: GraphExecutor = Depends(get_executor),
+    db: Session = Depends(get_db),
 ) -> FileResponse:
     try:
         data = executor.get_updated_state(task_id, owner_sub=user.sub)
@@ -171,6 +178,9 @@ def download_artifact(
     artifacts = (data.get("state") or {}).get("artifacts") or {}
     if artifact not in artifacts or not artifacts[artifact]:
         raise HTTPException(status_code=404, detail=f"Artifact not found: {artifact}")
+    write_audit_event(
+        db, owner_sub=user.sub, event_type="artifact_download", task_id=task_id, detail={"artifact": artifact}
+    )
     return FileResponse(artifacts[artifact], filename=f"{task_id}_{artifact}")
 
 

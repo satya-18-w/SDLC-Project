@@ -33,7 +33,9 @@ export function useHotkeys(
   options: { allowWhenTyping?: boolean } = {},
 ) {
   const handlerRef = React.useRef(handler);
-  handlerRef.current = handler;
+  React.useEffect(() => {
+    handlerRef.current = handler;
+  });
 
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

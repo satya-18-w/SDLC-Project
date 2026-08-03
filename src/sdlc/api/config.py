@@ -54,6 +54,15 @@ class Settings:
         default_factory=lambda: os.getenv("MOCK_SANDBOX", "false").lower() in {"1", "true", "yes"}
     )
     google_api_key: str = field(default_factory=lambda: os.getenv("GOOGLE_API_KEY", ""))
+    otel_service_name: str = field(
+        default_factory=lambda: os.getenv("OTEL_SERVICE_NAME", "sdlc-automation-platform")
+    )
+    otel_exporter_otlp_endpoint: str = field(
+        default_factory=lambda: os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+    )
+    otel_console_export: bool = field(
+        default_factory=lambda: os.getenv("OTEL_CONSOLE_EXPORT", "false").lower() in {"1", "true", "yes"}
+    )
 
 
 @lru_cache

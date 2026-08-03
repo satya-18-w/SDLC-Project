@@ -11,8 +11,11 @@ env/
 # Env / secrets
 .env
 
-# Runtime artifacts
-artifacts/
+# Runtime artifacts (repo-root only - NOT anchoring this matched every
+# directory named "artifacts" anywhere in the tree, including the frontend's
+# web/app/(workspace)/artifacts/ page route and web/components/artifacts/,
+# silently excluding both from every commit since they were added)
+/artifacts/
 workflow_graph.png
 *.db
 

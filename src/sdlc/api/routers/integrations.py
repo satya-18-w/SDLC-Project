@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from src.sdlc.api.config import Settings, get_settings
 from src.sdlc.api.dependencies import get_github_tool_caller
+from src.sdlc.api.rate_limit import limiter
 from src.sdlc.AUTH.deps import GITHUB_OAUTH_PENDING_COOKIE, require_user
 from src.sdlc.AUTH.oauth import generate_opaque_token
 from src.sdlc.INFRA.db import get_db
@@ -60,7 +61,9 @@ def _connect_account(db: Session, user: User, client: GitHubOAuthClient, code: s
 
 
 @router.get("/login", summary="Redirect to GitHub's OAuth consent screen")
+@limiter.limit("10/minute")
 def login(
+    request: Request,
     user: User = Depends(require_user),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
@@ -81,6 +84,7 @@ def login(
 
 
 @router.get("/callback", summary="GitHub OAuth callback")
+@limiter.limit("10/minute")
 def callback(
     request: Request,
     code: str,
@@ -101,7 +105,9 @@ def callback(
 
 
 @router.post("/connect", response_model=GithubStatus, summary="Exchange a GitHub OAuth code and connect the account")
+@limiter.limit("10/minute")
 def connect(
+    request: Request,
     body: GithubConnectInput,
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
