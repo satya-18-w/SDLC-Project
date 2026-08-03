@@ -48,6 +48,7 @@ class Settings:
     mock_sandbox: bool = field(
         default_factory=lambda: os.getenv("MOCK_SANDBOX", "false").lower() in {"1", "true", "yes"}
     )
+    google_api_key: str = field(default_factory=lambda: os.getenv("GOOGLE_API_KEY", ""))
 
 
 @lru_cache

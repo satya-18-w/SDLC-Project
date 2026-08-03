@@ -120,3 +120,48 @@ def test_security_review_feedback_is_recorded(executor):
         tid, C.REVIEW_SECURITY_RECOMMENDATIONS, C.FEEDBACK, "sanitize inputs", owner_sub=OWNER
     )
     assert result["state"]["security_review_feedback"] == "sanitize inputs"
+
+
+def test_resume_rehydrates_checkpoint_after_simulated_restart():
+    """`MemorySaver` is in-process; a fresh `GraphBuilder`/`GraphExecutor`
+    pair (sharing the same module-global `StateStore`) simulates a server
+    restart. `resume()` must rehydrate the checkpoint from the persisted
+    snapshot rather than raising, and without advancing past the pending
+    gate (docs/MEMORY.md §6)."""
+    from src.sdlc.GRAPH.graph_builder import GraphBuilder
+    from src.sdlc.GRAPH.graph_executor import GraphExecutor
+    from src.sdlc.LLMS.mock_llm import MockLLM
+
+    ex1 = GraphExecutor(GraphBuilder(MockLLM()).setup_graph())
+    tid = ex1.start_workflow("Restart", [], owner_sub=OWNER)["task_id"]
+    ex1.submit_requirements(tid, ["feature"], owner_sub=OWNER)
+    ex1.submit_review(tid, C.REVIEW_USER_STORIES, C.APPROVED, "", owner_sub=OWNER)
+    ex1.submit_review(tid, C.REVIEW_DESIGN_DOCUMENTS, C.APPROVED, "", owner_sub=OWNER)
+    pre_restart_next_node = ex1.get_updated_state(tid, owner_sub=OWNER)["state"]["next_node"]
+    assert pre_restart_next_node == C.CODE_REVIEW
+
+    # A brand new executor/graph = no live in-process checkpoint for this thread.
+    ex2 = GraphExecutor(GraphBuilder(MockLLM()).setup_graph())
+    assert not ex2.graph.get_state(ex2.get_thread(tid)).values
+
+    resumed = ex2.resume(tid, owner_sub=OWNER)
+    assert resumed["state"]["next_node"] == C.CODE_REVIEW  # not advanced past the gate
+    assert resumed["state"]["project_name"] == "Restart"
+
+    # And normal review submission keeps working through the rehydrated executor.
+    result = ex2.submit_review(tid, C.REVIEW_CODE, C.APPROVED, "", owner_sub=OWNER)
+    assert result["state"]["next_node"] == C.SECURITY_REVIEW
+
+
+def test_resume_still_rejects_wrong_owner():
+    import pytest
+
+    from src.sdlc.GRAPH.graph_builder import GraphBuilder
+    from src.sdlc.GRAPH.graph_executor import GraphExecutor
+    from src.sdlc.LLMS.mock_llm import MockLLM
+
+    ex1 = GraphExecutor(GraphBuilder(MockLLM()).setup_graph())
+    tid = ex1.start_workflow("Owned", [], owner_sub=OWNER)["task_id"]
+
+    with pytest.raises(PermissionError):
+        ex1.resume(tid, owner_sub="someone-else")

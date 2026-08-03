@@ -1,15 +1,16 @@
-"""ORM models for identity + ownership (see docs/AUTH.md, docs/MEMORY.md).
+"""ORM models for identity, ownership, and long-term memory (see
+docs/AUTH.md, docs/MEMORY.md).
 
 Column shapes intentionally stay portable across SQLite (dev/test) and
-Postgres (prod) rather than using Postgres-only types; pgvector-backed
-`memory_facts` lands in Phase 4 once the Postgres migration path exists.
+Postgres (prod) rather than using Postgres-only types - see `MemoryFact`
+below for how that applies to embeddings specifically.
 """
 from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.sdlc.INFRA.db import Base
@@ -81,4 +82,32 @@ class Project(Base):
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(255))
     github_repo: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class MemoryFact(Base):
+    """A long-term "fact" (decision/convention/lesson/warning) extracted from
+    a node's output, embedded for similarity retrieval (docs/MEMORY.md §3).
+
+    Scoped by `(owner_sub, project_name)` rather than a `projects.id` FK —
+    nodes only carry `owner_sub`/`project_name` in `SDLCState`, and adding a
+    formal `Project` row lookup from inside graph nodes isn't worth the extra
+    coupling for what's otherwise a simple scoping key. `embedding` is stored
+    as a JSON-encoded float list rather than a native pgvector column so this
+    table stays portable across SQLite (dev/test) and Postgres (prod) as-is;
+    a real high-volume deployment should add a pgvector column + HNSW index
+    and switch retrieval from the in-Python cosine scan in
+    `memory/service.py` to an indexed `ORDER BY embedding <=>` query.
+    """
+
+    __tablename__ = "memory_facts"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    owner_sub: Mapped[str] = mapped_column(String(255), index=True)
+    project_name: Mapped[str] = mapped_column(String(255), index=True)
+    thread_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    fact_type: Mapped[str] = mapped_column(String(32))  # decision | convention | lesson | warning
+    node: Mapped[str] = mapped_column(String(64))
+    content: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[str] = mapped_column(Text)  # JSON-encoded list[float]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)

@@ -38,8 +38,10 @@ def init_db() -> None:
     """Create all tables that don't exist yet (dev/test convenience).
 
     Production Postgres deployments should manage schema via versioned
-    migrations (planned for Phase 4 alongside the pgvector `memory_facts`
-    table); this call stays additive and non-destructive either way.
+    migrations instead; this call stays additive and non-destructive either
+    way. Includes `memory_facts` (docs/MEMORY.md) - stored portably as a
+    JSON-encoded embedding column rather than a native pgvector column, see
+    `INFRA/models.py::MemoryFact` for why.
     """
     from src.sdlc.INFRA import models  # noqa: F401 - registers models on Base
 

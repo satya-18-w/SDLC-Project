@@ -11,9 +11,20 @@ from src.sdlc.utils.Utility import Utility
 class DesignDocumentNode:
     """Nodes that create and review functional + technical design documents."""
 
-    def __init__(self, llm):
+    def __init__(self, llm, memory=None):
         self.utility = Utility()
         self.llm = llm
+        self.memory = memory
+
+    def _context_facts(self, state: SDLCState, query: str) -> str:
+        if not self.memory:
+            return ""
+        return self.memory.retrieve_context(
+            owner_sub=state.get("owner_sub", ""),
+            project_name=state.get("project_name", ""),
+            query=query,
+            fact_types=["decision", "convention"],
+        )
 
     def create_design_documents(self, state: SDLCState) -> SDLCState:
         """Generate functional and technical design documents as Markdown."""
@@ -22,19 +33,33 @@ class DesignDocumentNode:
         user_stories = state.get("user_stories")
         project_name = state.get("project_name", "Project")
         design_feedback = state.get("design_documents_feedback", "") or None
+        context_facts = self._context_facts(
+            state, query=f"{project_name} {self.utility.format_list(requirements)}"
+        )
 
         functional_documents = self.generate_functional_design(
             project_name=project_name,
             requirements=requirements,
             user_stories=user_stories,
             design_feedback=design_feedback,
+            context_facts=context_facts,
         )
         technical_documents = self.generate_technical_design(
             project_name=project_name,
             requirements=requirements,
             user_stories=user_stories,
             design_feedback=design_feedback,
+            context_facts=context_facts,
         )
+
+        if self.memory:
+            self.memory.write_fact(
+                owner_sub=state.get("owner_sub", ""),
+                project_name=project_name,
+                fact_type="decision",
+                node=C.CREATE_DESIGN_DOCUMENTS,
+                content=f"{functional_documents}\n\n{technical_documents}",
+            )
 
         return new_state(
             state,
@@ -53,6 +78,7 @@ class DesignDocumentNode:
         requirements,
         user_stories,
         design_feedback,
+        context_facts: str = "",
     ) -> str:
         logger.info("----- Generating Functional Design Document -----")
         prompt = f"""
@@ -66,6 +92,7 @@ User Stories:
 {self.utility.format_user_stories(user_stories)}
 
 {f"When creating this document, incorporate the following feedback: {design_feedback}" if design_feedback else ""}
+{context_facts}
 
 The document MUST contain exactly these sections:
 # Functional Design Document: {project_name}
@@ -92,6 +119,7 @@ Maintain proper Markdown throughout. Do not invent requirements that were not pr
         requirements,
         user_stories,
         design_feedback,
+        context_facts: str = "",
     ) -> str:
         logger.info("----- Generating Technical Design Document -----")
         prompt = f"""
@@ -105,6 +133,7 @@ User Stories:
 {self.utility.format_user_stories(user_stories)}
 
 {f"When creating this document, incorporate the following feedback: {design_feedback}" if design_feedback else ""}
+{context_facts}
 
 The document MUST contain exactly these sections:
 # Technical Design Document: {project_name}

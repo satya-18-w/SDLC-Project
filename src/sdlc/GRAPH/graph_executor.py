@@ -187,25 +187,35 @@ class GraphExecutor:
         return {"task_id": task_id, "state": self._serialize(state)}
 
     def resume(self, task_id: str, *, owner_sub: str) -> dict:
-        """Re-attach to a task's live checkpoint (e.g. after a client reload).
+        """Re-attach to a task's checkpoint (e.g. after a client reload or a
+        server restart), without advancing the graph past its pending gate.
 
-        Only valid while the in-process LangGraph checkpoint is still live.
-        Rehydrating a checkpoint from `StateStore` after a server restart
-        needs a predecessor-aware `as_node` (to land back on the exact
-        interrupted gate rather than skip past it) and is scheduled for
-        Phase 4 alongside the Redis/pgvector memory work (docs/MEMORY.md §6).
+        `MemorySaver` is in-process, so a server restart loses the live
+        LangGraph checkpoint even though `StateStore` still has the last
+        persisted snapshot. In that case we rehydrate a fresh checkpoint via
+        `update_state(..., as_node=state["next_node"])` — every node writes
+        `next_node` as the interrupt gate it's about to pause before (see
+        `NODES/*.py`), so this recreates the exact same pending-interrupt
+        checkpoint the live graph had, without executing anything (only
+        `submit_requirements`/`submit_review` actually advance the graph, via
+        their own `stream()` call after this). Docs/MEMORY.md §6.
         """
         self._check_owner(task_id, owner_sub)
-        if get_state_from_store(task_id) is None:
+        stored = get_state_from_store(task_id)
+        if stored is None:
             raise ValueError(f"Unknown task_id: {task_id}")
 
-        live = self.graph.get_state(self.get_thread(task_id)).values
+        thread = self.get_thread(task_id)
+        live = self.graph.get_state(thread).values
         if not live:
-            raise LookupError(
-                f"No active checkpoint for {task_id!r}; the server process "
-                "restarted since this task last ran. Cross-restart resume "
-                "lands in Phase 4 (see docs/MEMORY.md)."
-            )
+            as_node = stored.get(C.NEXT_NODE)
+            if not as_node:
+                raise LookupError(
+                    f"No pending interrupt recorded for {task_id!r}; cannot resume."
+                )
+            self.graph.update_state(thread, dict(stored), as_node=as_node)
+            live = self.graph.get_state(thread).values
+
         return {"task_id": task_id, "state": self._serialize(live)}
 
     def delete_task(self, task_id: str, *, owner_sub: str) -> None:

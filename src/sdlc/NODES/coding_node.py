@@ -19,12 +19,37 @@ from src.sdlc.utils.Utility import Utility
 class CodingNode:
     """Nodes handling code generation, security review, testing, QA and deployment."""
 
-    def __init__(self, llm, github_tool_caller=None, github_token_resolver=None, sandbox=None):
+    def __init__(self, llm, github_tool_caller=None, github_token_resolver=None, sandbox=None, memory=None):
         self.llm = llm
         self.utility = Utility()
         self.github_tool_caller = github_tool_caller
         self.github_token_resolver = github_token_resolver
         self.sandbox = sandbox
+        self.memory = memory
+
+    # ------------------------------------------------------------------
+    # Long-term memory helpers (docs/MEMORY.md §4-5)
+    # ------------------------------------------------------------------
+    def _context_facts(self, state: SDLCState, query: str, fact_types: list[str]) -> str:
+        if not self.memory:
+            return ""
+        return self.memory.retrieve_context(
+            owner_sub=state.get("owner_sub", ""),
+            project_name=state.get("project_name", ""),
+            query=query,
+            fact_types=fact_types,
+        )
+
+    def _write_fact(self, state: SDLCState, fact_type: str, node: str, content: str) -> None:
+        if not self.memory:
+            return
+        self.memory.write_fact(
+            owner_sub=state.get("owner_sub", ""),
+            project_name=state.get("project_name", ""),
+            fact_type=fact_type,
+            node=node,
+            content=content,
+        )
 
     # ------------------------------------------------------------------
     # GitHub MCP helpers (docs/GITHUB_MCP.md §5)
@@ -180,6 +205,11 @@ class CodingNode:
         )
         qa_feedback = state.get("qa_testing_feedback", "")
         repo_context = self._fetch_repo_context(state)
+        context_facts = self._context_facts(
+            state,
+            query=f"{state.get('project_name', '')} {functional} {technical}",
+            fact_types=["convention", "decision"],
+        )
 
         prompt = f"""
 Generate a complete Python project organized as multiple code files based on the
@@ -205,6 +235,7 @@ TECHNICAL DESIGN DOCUMENT:
 {f"Note: Apply the following security recommendations: {security_feedback}" if security_feedback else ""}
 {f"Note: Address the following QA testing feedback: {qa_feedback}" if qa_feedback else ""}
 {f"Existing files in the connected repository (match these conventions, avoid overwriting unrelated files):\\n{repo_context}" if repo_context else ""}
+{context_facts}
 
 Instructions:
 - Structure the output as multiple files (e.g. main.py, models.py, services.py), each separated clearly.
@@ -212,6 +243,9 @@ Instructions:
 - Follow Python best practices; the code must be syntactically correct and runnable.
 """
         response = self.llm.invoke(prompt)
+        self._write_fact(
+            state, fact_type="convention", node=C.GENERATE_CODE, content=response.content
+        )
 
         return new_state(
             state,
@@ -270,6 +304,9 @@ End your review with an explicit APPROVED or NEEDS_FEEDBACK status.
             return self._simulate_security_review(state, code_generated)
 
         exit_code, findings, stdout, stderr = scan
+        context_facts = self._context_facts(
+            state, query=code_generated, fact_types=["warning"]
+        )
         prompt = f"""
 You are a security expert. A static analysis scan (bandit) was run for real
 against the generated code below — this is not a simulation. Turn the raw
@@ -283,6 +320,7 @@ CODE:
 ### Scan exit code: {exit_code}
 ### Findings ({len(findings)}):
 {self._format_scan_findings(findings)}
+{context_facts}
 
 Focus on:
 1. Explaining each real finding above and its risk.
@@ -292,6 +330,9 @@ Focus on:
 End your review with an explicit APPROVED (no findings) or NEEDS_FEEDBACK status.
 """
         response = self.llm.invoke(prompt)
+        self._write_fact(
+            state, fact_type="warning", node=C.SECURITY_RECOMMENDATIONS, content=response.content
+        )
         return new_state(
             state,
             security_recommendations=response.content,
@@ -306,6 +347,9 @@ End your review with an explicit APPROVED (no findings) or NEEDS_FEEDBACK status
         """LLM-only fallback when no sandbox is configured (docs/SANDBOX.md
         §7 governs the real-sandbox path; this keeps `MOCK_SANDBOX`-less dev
         setups and pre-Phase-3 callers working)."""
+        context_facts = self._context_facts(
+            state, query=code_generated, fact_types=["warning"]
+        )
         prompt = f"""
 You are a security expert. Review the following Python code for potential
 security vulnerabilities:
@@ -313,6 +357,7 @@ security vulnerabilities:
 ```
 {code_generated}
 ```
+{context_facts}
 
 Focus on:
 1. Identifying potential security risks (e.g. SQL injection, XSS, insecure data handling).
@@ -322,6 +367,9 @@ Focus on:
 End your review with an explicit APPROVED or NEEDS_FEEDBACK status.
 """
         response = self.llm.invoke(prompt)
+        self._write_fact(
+            state, fact_type="warning", node=C.SECURITY_RECOMMENDATIONS, content=response.content
+        )
         return new_state(
             state,
             security_recommendations=response.content,
@@ -415,6 +463,7 @@ Provide the test cases as runnable Python code.
             return self._simulate_qa_testing(state, code_generated, test_cases)
 
         exit_code, cases, stdout, stderr = sandbox_outcome
+        context_facts = self._context_facts(state, query=test_cases, fact_types=["lesson"])
         prompt = f"""
 You are a QA reporting expert. The Python test suite below was executed for
 real in an isolated sandbox — this is not a simulation. Summarize the
@@ -427,12 +476,14 @@ outcome for a human reviewer.
 ### Raw output (may be truncated):
 {stdout}
 {stderr}
+{context_facts}
 
 Summarize which tests passed/failed and suggest fixes for any failures.
 End your summary with an explicit APPROVED (exit code 0, all tests passed) or
 NEEDS_FEEDBACK status.
 """
         response = self.llm.invoke(prompt)
+        self._write_fact(state, fact_type="lesson", node=C.QA_TESTING, content=response.content)
         return new_state(
             state,
             qa_testing_comments=response.content,
@@ -446,6 +497,7 @@ NEEDS_FEEDBACK status.
     def _simulate_qa_testing(self, state: SDLCState, code_generated: str, test_cases: str) -> SDLCState:
         """LLM-only fallback when no sandbox is configured (see
         `_simulate_security_review` for the same rationale)."""
+        context_facts = self._context_facts(state, query=test_cases, fact_types=["lesson"])
         prompt = f"""
 You are a QA testing expert. Based on the Python code and test cases below,
 simulate running the test cases and provide feedback.
@@ -459,6 +511,7 @@ simulate running the test cases and provide feedback.
 ```
 {test_cases}
 ```
+{context_facts}
 
 Focus on:
 1. Identifying which test cases pass and which fail.
@@ -471,6 +524,7 @@ Provide results in the format:
   Feedback: [details]
 """
         response = self.llm.invoke(prompt)
+        self._write_fact(state, fact_type="lesson", node=C.QA_TESTING, content=response.content)
         return new_state(
             state,
             qa_testing_comments=response.content,

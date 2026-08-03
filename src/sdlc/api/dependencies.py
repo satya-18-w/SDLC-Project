@@ -13,6 +13,8 @@ from src.sdlc.api.config import Settings, get_settings
 from src.sdlc.mcp.client import MCPClient, ToolCaller
 from src.sdlc.mcp.connection import resolve_github_token
 from src.sdlc.mcp.fake import FakeGitHubToolCaller
+from src.sdlc.memory.embeddings import Embedder, GeminiEmbedder, MockEmbedder
+from src.sdlc.memory.service import MemoryService
 from src.sdlc.sandbox.base import SandboxRunner
 from src.sdlc.sandbox.docker_sandbox import Sandbox
 from src.sdlc.sandbox.local_sandbox import LocalSubprocessSandbox
@@ -20,6 +22,7 @@ from src.sdlc.sandbox.local_sandbox import LocalSubprocessSandbox
 _executor: Optional[GraphExecutor] = None
 _github_tool_caller: Optional[ToolCaller] = None
 _sandbox: Optional[SandboxRunner] = None
+_memory_service: Optional[MemoryService] = None
 
 
 def build_llm_from_settings(settings: Settings):
@@ -66,6 +69,28 @@ def get_sandbox() -> SandboxRunner:
     return _sandbox
 
 
+def build_embedder(settings: Settings) -> Embedder:
+    if settings.mock_llm or not settings.google_api_key:
+        logger.warning("Using MOCK embeddings - no real semantic similarity, dev/test only.")
+        return MockEmbedder()
+    return GeminiEmbedder(api_key=settings.google_api_key)
+
+
+def build_memory_service(settings: Settings) -> MemoryService:
+    from src.sdlc.INFRA.db import get_sessionmaker
+
+    return MemoryService(get_sessionmaker(), build_embedder(settings))
+
+
+def get_memory_service() -> MemoryService:
+    """Provide a process-wide singleton memory service, shared between the
+    codegen/design/security/QA nodes that read and write long-term facts."""
+    global _memory_service
+    if _memory_service is None:
+        _memory_service = build_memory_service(get_settings())
+    return _memory_service
+
+
 def build_executor(settings: Settings) -> GraphExecutor:
     llm = build_llm_from_settings(settings)
     builder = GraphBuilder(
@@ -73,6 +98,7 @@ def build_executor(settings: Settings) -> GraphExecutor:
         github_tool_caller=get_github_tool_caller(),
         github_token_resolver=resolve_github_token,
         sandbox=get_sandbox(),
+        memory=get_memory_service(),
     )
     graph = builder.setup_graph()
     return GraphExecutor(graph)

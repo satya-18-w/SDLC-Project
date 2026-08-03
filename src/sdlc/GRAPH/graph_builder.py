@@ -26,23 +26,32 @@ class GraphBuilder:
         C.QA_REVIEW,
     ]
 
-    def __init__(self, llm, github_tool_caller=None, github_token_resolver=None, sandbox=None) -> None:
+    def __init__(
+        self,
+        llm,
+        github_tool_caller=None,
+        github_token_resolver=None,
+        sandbox=None,
+        memory=None,
+    ) -> None:
         self.llm = llm
         self.github_tool_caller = github_tool_caller
         self.github_token_resolver = github_token_resolver
         self.sandbox = sandbox
+        self.memory_service = memory
         self.memory = MemorySaver()
         self.builder = StateGraph(SDLCState)
 
     def build_sdlc_graph(self) -> None:
         """Register every node and edge of the workflow."""
         pr_node = ProjectRequirementNode(self.llm)
-        dd_node = DesignDocumentNode(self.llm)
+        dd_node = DesignDocumentNode(self.llm, memory=self.memory_service)
         code_node = CodingNode(
             self.llm,
             github_tool_caller=self.github_tool_caller,
             github_token_resolver=self.github_token_resolver,
             sandbox=self.sandbox,
+            memory=self.memory_service,
         )
         md_node = MarkdownArtifactsNode()
 
