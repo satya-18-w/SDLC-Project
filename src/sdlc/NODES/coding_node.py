@@ -5,7 +5,7 @@ import json
 
 from loguru import logger
 
-from src.sdlc.STATE.state import SDLCState
+from src.sdlc.STATE.state import SDLCState, new_state
 from src.sdlc.utils import constants as C
 from src.sdlc.utils.Utility import Utility
 
@@ -27,7 +27,10 @@ class CodingNode:
         technical = design_docs.technical if hasattr(design_docs, "technical") else ""
 
         code_feedback = state.get("code_review_feedback", "")
-        security_feedback = state.get("security_recommendations", "")
+        security_feedback = state.get("security_review_feedback", "") or state.get(
+            "security_recommendations", ""
+        )
+        qa_feedback = state.get("qa_testing_feedback", "")
 
         prompt = f"""
 Generate a complete Python project organized as multiple code files based on the
@@ -51,6 +54,7 @@ TECHNICAL DESIGN DOCUMENT:
 
 {f"Note: Incorporate the following code review feedback: {code_feedback}" if code_feedback else ""}
 {f"Note: Apply the following security recommendations: {security_feedback}" if security_feedback else ""}
+{f"Note: Address the following QA testing feedback: {qa_feedback}" if qa_feedback else ""}
 
 Instructions:
 - Structure the output as multiple files (e.g. main.py, models.py, services.py), each separated clearly.
@@ -59,13 +63,14 @@ Instructions:
 """
         response = self.llm.invoke(prompt)
 
-        new_state = dict(state)
-        new_state["code_generated"] = response.content
-        new_state["code_review_comments"] = self.get_code_review_comments(response.content)
-        new_state["code_review_feedback"] = ""
-        new_state["code_review_status"] = ""
-        new_state[C.NEXT_NODE] = C.CODE_REVIEW
-        return new_state
+        return new_state(
+            state,
+            code_generated=response.content,
+            code_review_comments=self.get_code_review_comments(response.content),
+            code_review_feedback="",
+            code_review_status="",
+            **{C.NEXT_NODE: C.CODE_REVIEW},
+        )
 
     def get_code_review_comments(self, code: str) -> str:
         logger.info("------------ Generating code review comments ------------")
@@ -87,6 +92,8 @@ End your review with an explicit APPROVED or NEEDS_FEEDBACK status.
         return response.content
 
     def code_review(self, state: SDLCState) -> SDLCState:
+        """Review gate; status/feedback/guardrail counters are set by
+        ``GraphExecutor._apply_review`` before the graph resumes here."""
         return state
 
     def fix_code(self, state: SDLCState) -> SDLCState:
@@ -95,7 +102,11 @@ End your review with an explicit APPROVED or NEEDS_FEEDBACK status.
 
     def code_review_router(self, state: SDLCState) -> str:
         status = state.get("code_review_status", "")
-        return C.APPROVED if status != C.FEEDBACK else C.FEEDBACK
+        if status != C.FEEDBACK:
+            return C.APPROVED
+        if state.get("code_review_guardrail_exhausted"):
+            return C.APPROVED
+        return C.FEEDBACK
 
     # ------------------------------------------------------------------
     # Security review
@@ -119,13 +130,17 @@ Focus on:
 End your review with an explicit APPROVED or NEEDS_FEEDBACK status.
 """
         response = self.llm.invoke(prompt)
-        new_state = dict(state)
-        new_state["security_recommendations"] = response.content
-        new_state["security_review_status"] = ""
-        new_state[C.NEXT_NODE] = C.SECURITY_REVIEW
-        return new_state
+        return new_state(
+            state,
+            security_recommendations=response.content,
+            security_review_status="",
+            security_review_feedback="",
+            **{C.NEXT_NODE: C.SECURITY_REVIEW},
+        )
 
     def security_review(self, state: SDLCState) -> SDLCState:
+        """Review gate; status/feedback/guardrail counters are set by
+        ``GraphExecutor._apply_review`` before the graph resumes here."""
         return state
 
     def fix_code_after_security_review(self, state: SDLCState) -> SDLCState:
@@ -133,7 +148,11 @@ End your review with an explicit APPROVED or NEEDS_FEEDBACK status.
 
     def security_review_router(self, state: SDLCState) -> str:
         status = state.get("security_review_status", "")
-        return C.APPROVED if status != C.FEEDBACK else C.FEEDBACK
+        if status != C.FEEDBACK:
+            return C.APPROVED
+        if state.get("security_review_guardrail_exhausted"):
+            return C.APPROVED
+        return C.FEEDBACK
 
     # ------------------------------------------------------------------
     # Test cases
@@ -142,6 +161,7 @@ End your review with an explicit APPROVED or NEEDS_FEEDBACK status.
         logger.info("----- Generating Test Cases -----")
         code_generated = state.get("code_generated", "")
         code_review_comments = state.get("code_review_comments", "")
+        test_cases_feedback = state.get("test_cases_review_feedback", "")
         prompt = f"""
 You are a software testing expert. Based on the Python code and its review
 comments, generate comprehensive test cases.
@@ -154,6 +174,8 @@ comments, generate comprehensive test cases.
 ### Code Review Comments:
 {code_review_comments}
 
+{f"Note: Incorporate the following reviewer feedback on the previous test cases: {test_cases_feedback}" if test_cases_feedback else ""}
+
 Focus on:
 1. Covering all edge cases and boundary conditions.
 2. Ensuring functional correctness of the code.
@@ -163,14 +185,17 @@ Focus on:
 Provide the test cases as runnable Python code.
 """
         response = self.llm.invoke(prompt)
-        new_state = dict(state)
-        new_state["test_cases"] = response.content
-        new_state["test_cases_review_status"] = ""
-        new_state["test_cases_review_feedback"] = ""
-        new_state[C.NEXT_NODE] = C.REVIEW_TEST_CASES
-        return new_state
+        return new_state(
+            state,
+            test_cases=response.content,
+            test_cases_review_status="",
+            test_cases_review_feedback="",
+            **{C.NEXT_NODE: C.REVIEW_TEST_CASES},
+        )
 
     def review_test_cases(self, state: SDLCState) -> SDLCState:
+        """Review gate; status/feedback/guardrail counters are set by
+        ``GraphExecutor._apply_review`` before the graph resumes here."""
         return state
 
     def revise_test_cases(self, state: SDLCState) -> SDLCState:
@@ -178,7 +203,11 @@ Provide the test cases as runnable Python code.
 
     def review_test_cases_router(self, state: SDLCState) -> str:
         status = state.get("test_cases_review_status", "")
-        return C.APPROVED if status != C.FEEDBACK else C.FEEDBACK
+        if status != C.FEEDBACK:
+            return C.APPROVED
+        if state.get("test_cases_guardrail_exhausted"):
+            return C.APPROVED
+        return C.FEEDBACK
 
     # ------------------------------------------------------------------
     # QA
@@ -212,20 +241,27 @@ Provide results in the format:
   Feedback: [details]
 """
         response = self.llm.invoke(prompt)
-        new_state = dict(state)
-        new_state["qa_testing_comments"] = response.content
-        new_state["qa_testing_status"] = ""
-        new_state["qa_testing_feedback"] = ""
-        new_state[C.NEXT_NODE] = C.QA_REVIEW
-        return new_state
+        return new_state(
+            state,
+            qa_testing_comments=response.content,
+            qa_testing_status="",
+            qa_testing_feedback="",
+            **{C.NEXT_NODE: C.QA_REVIEW},
+        )
 
     def qa_review(self, state: SDLCState) -> SDLCState:
+        """Review gate; status/feedback/guardrail counters are set by
+        ``GraphExecutor._apply_review`` before the graph resumes here."""
         return state
 
     def qa_review_router(self, state: SDLCState) -> str:
         """QA review gate: approved -> deployment, feedback -> regenerate code."""
         status = state.get("qa_testing_status", "")
-        return C.APPROVED if status != C.FEEDBACK else C.FEEDBACK
+        if status != C.FEEDBACK:
+            return C.APPROVED
+        if state.get("qa_testing_guardrail_exhausted"):
+            return C.APPROVED
+        return C.FEEDBACK
 
     # ------------------------------------------------------------------
     # Deployment
@@ -253,8 +289,9 @@ Provide results in the format:
         deployment_feedback = response.content
         deployment_status = "success" if "SUCCESS" in deployment_feedback.upper() else "failed"
 
-        new_state = dict(state)
-        new_state["deployment_status"] = deployment_status
-        new_state["deployment_feedback"] = deployment_feedback
-        new_state[C.NEXT_NODE] = C.DOWNLOAD_ARTIFACTS
-        return new_state
+        return new_state(
+            state,
+            deployment_status=deployment_status,
+            deployment_feedback=deployment_feedback,
+            **{C.NEXT_NODE: C.DOWNLOAD_ARTIFACTS},
+        )

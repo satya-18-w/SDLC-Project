@@ -1,16 +1,22 @@
-"""HTTP router for the SDLC workflow."""
+"""HTTP router for the SDLC workflow (see docs/API.md for the full contract)."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+import asyncio
+import json
 
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse, StreamingResponse
+
+from src.sdlc.AUTH.deps import require_user
 from src.sdlc.FORMAT.sdlc_response import SDLCResponse
 from src.sdlc.FORMAT.sdlc_request import RequirementInput, ReviewInput, SDLCRequest
+from src.sdlc.GRAPH.graph_builder import GraphBuilder
 from src.sdlc.GRAPH.graph_executor import GraphExecutor
 from src.sdlc.api.dependencies import get_executor
+from src.sdlc.INFRA.models import User
 from src.sdlc.utils import constants as C
 
-router = APIRouter(prefix="/api/v1", tags=["workflow"])
+router = APIRouter(prefix="/api/v1/workflow", tags=["workflow"])
 
 VALID_REVIEW_TYPES = {
     C.REVIEW_USER_STORIES,
@@ -26,20 +32,49 @@ def _ok(payload: dict, message: str = "ok") -> SDLCResponse:
     return SDLCResponse(status="ok", message=message, task_id=payload.get("task_id"), state=payload.get("state"))
 
 
+def _raise_for(e: Exception) -> None:
+    if isinstance(e, PermissionError):
+        raise HTTPException(status_code=403, detail=str(e))
+    if isinstance(e, ValueError):
+        raise HTTPException(status_code=404 if "Unknown task" in str(e) else 400, detail=str(e))
+    if isinstance(e, LookupError):
+        raise HTTPException(status_code=409, detail=str(e))
+    raise e
+
+
 @router.post("/start", response_model=SDLCResponse, summary="Start an SDLC workflow")
-def start_workflow(body: SDLCRequest, executor: GraphExecutor = Depends(get_executor)) -> SDLCResponse:
-    result = executor.start_workflow(body.project_name, body.requirements)
+def start_workflow(
+    body: SDLCRequest,
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+) -> SDLCResponse:
+    result = executor.start_workflow(
+        body.project_name, body.requirements, owner_sub=user.sub, github_repo=body.github_repo
+    )
     return _ok(result, message="Workflow initialized. Provide requirements to continue.")
 
 
-@router.post("/requirements", response_model=SDLCResponse, summary="Submit requirements")
-def submit_requirements(body: RequirementInput, executor: GraphExecutor = Depends(get_executor)) -> SDLCResponse:
-    result = executor.submit_requirements(body.task_id, body.requirements)
+@router.post("/{task_id}/requirements", response_model=SDLCResponse, summary="Submit requirements")
+def submit_requirements(
+    task_id: str,
+    body: RequirementInput,
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+) -> SDLCResponse:
+    try:
+        result = executor.submit_requirements(task_id, body.requirements, owner_sub=user.sub)
+    except (ValueError, PermissionError) as e:
+        _raise_for(e)
     return _ok(result, message="Requirements accepted. User stories generated.")
 
 
-@router.post("/review", response_model=SDLCResponse, summary="Submit a review decision")
-def submit_review(body: ReviewInput, executor: GraphExecutor = Depends(get_executor)) -> SDLCResponse:
+@router.post("/{task_id}/review", response_model=SDLCResponse, summary="Submit a review decision")
+def submit_review(
+    task_id: str,
+    body: ReviewInput,
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+) -> SDLCResponse:
     if body.review_type not in VALID_REVIEW_TYPES:
         raise HTTPException(status_code=400, detail=f"Invalid review_type. Must be one of: {sorted(VALID_REVIEW_TYPES)}")
     if body.status not in (C.APPROVED, C.FEEDBACK):
@@ -48,29 +83,161 @@ def submit_review(body: ReviewInput, executor: GraphExecutor = Depends(get_execu
         raise HTTPException(status_code=400, detail="feedback is required when status is 'feedback'")
 
     try:
-        result = executor.submit_review(body.task_id, body.review_type, body.status, body.feedback or "")
-    except ValueError as e:
-        raise HTTPException(status_code=404 if "Unknown task" in str(e) else 400, detail=str(e))
+        result = executor.submit_review(
+            task_id, body.review_type, body.status, body.feedback or "", owner_sub=user.sub
+        )
+    except (ValueError, PermissionError) as e:
+        _raise_for(e)
     return _ok(result, "Review applied.")
 
 
-@router.get("/status/{task_id}", response_model=SDLCResponse, summary="Get workflow state")
-def get_status(task_id: str, executor: GraphExecutor = Depends(get_executor)) -> SDLCResponse:
+@router.post("/{task_id}/resume", response_model=SDLCResponse, summary="Resume from the stored checkpoint")
+def resume_workflow(
+    task_id: str,
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+) -> SDLCResponse:
     try:
-        result = executor.get_updated_state(task_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        result = executor.resume(task_id, owner_sub=user.sub)
+    except (ValueError, PermissionError, LookupError) as e:
+        _raise_for(e)
+    return _ok(result, "Resumed from checkpoint.")
+
+
+@router.get("/{task_id}", response_model=SDLCResponse, summary="Get full workflow state")
+def get_workflow(
+    task_id: str,
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+) -> SDLCResponse:
+    try:
+        result = executor.get_updated_state(task_id, owner_sub=user.sub)
+    except (ValueError, PermissionError) as e:
+        _raise_for(e)
     return _ok(result, "Current workflow state.")
 
 
-@router.get("/artifacts/{task_id}/{artifact}", summary="Download a generated artifact")
-def download_artifact(task_id: str, artifact: str, executor: GraphExecutor = Depends(get_executor)) -> FileResponse:
+@router.get("/{task_id}/status", response_model=SDLCResponse, summary="Lightweight progress summary")
+def get_workflow_status(
+    task_id: str,
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+) -> SDLCResponse:
     try:
-        data = executor.get_updated_state(task_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        result = executor.get_updated_state(task_id, owner_sub=user.sub)
+    except (ValueError, PermissionError) as e:
+        _raise_for(e)
+    state = result.get("state") or {}
+    summary = {"next_node": state.get("next_node"), "deployment_status": state.get("deployment_status")}
+    return _ok({"task_id": task_id, "state": summary}, "Status summary.")
+
+
+@router.delete("/{task_id}", status_code=204, summary="Delete a task and its artifacts")
+def delete_workflow(
+    task_id: str,
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+) -> None:
+    try:
+        executor.delete_task(task_id, owner_sub=user.sub)
+    except PermissionError as e:
+        _raise_for(e)
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+
+
+@router.get("/{task_id}/artifacts/{artifact}", summary="Download a generated artifact")
+def download_artifact(
+    task_id: str,
+    artifact: str,
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+) -> FileResponse:
+    try:
+        data = executor.get_updated_state(task_id, owner_sub=user.sub)
+    except (ValueError, PermissionError) as e:
+        _raise_for(e)
 
     artifacts = (data.get("state") or {}).get("artifacts") or {}
     if artifact not in artifacts or not artifacts[artifact]:
         raise HTTPException(status_code=404, detail=f"Artifact not found: {artifact}")
     return FileResponse(artifacts[artifact], filename=f"{task_id}_{artifact}")
+
+
+@router.get("/{task_id}/stream", summary="SSE progress stream")
+async def stream_workflow(
+    task_id: str,
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+):
+    """Polling-based SSE stream: emits `state.update` / `interrupt` / `done`
+    whenever `next_node` changes, plus a heartbeat.
+
+    Per-node `node.start`/`node.done`/`agent.action` events (docs/API.md §5)
+    need a live job runner publishing hooks from inside a run, which lands
+    with the Deep Agents supervisor refactor in Phase 3 (docs/DEEP_AGENTS.md).
+    This first pass streams real state transitions, just at run-boundary
+    granularity rather than per sub-agent action.
+    """
+    try:
+        executor.get_updated_state(task_id, owner_sub=user.sub)
+    except (ValueError, PermissionError) as e:
+        _raise_for(e)
+
+    return StreamingResponse(
+        workflow_sse_events(executor, task_id, owner_sub=user.sub),
+        media_type="text/event-stream",
+    )
+
+
+async def workflow_sse_events(
+    executor: GraphExecutor,
+    task_id: str,
+    *,
+    owner_sub: str,
+    poll_every_s: float = 1.0,
+    heartbeat_every_s: float = 15.0,
+    max_seconds: float = 600.0,
+):
+    """Pure event-generation logic behind `/stream`, kept separate from the
+    route so it can be unit-tested by pulling values directly instead of
+    through an ASGI transport (a long-lived StreamingResponse doesn't play
+    well with the test clients' sync-over-async wrapper)."""
+    seen_next_node = object()  # sentinel so the first snapshot always emits
+    elapsed_since_heartbeat = 0.0
+    elapsed_total = 0.0
+
+    while elapsed_total < max_seconds:
+        try:
+            result = executor.get_updated_state(task_id, owner_sub=owner_sub)
+        except ValueError:
+            yield _sse("error", {"task_id": task_id, "detail": "task deleted"})
+            return
+
+        state = result.get("state") or {}
+        next_node = state.get("next_node")
+        if next_node != seen_next_node:
+            seen_next_node = next_node
+            if next_node == C.END:
+                yield _sse(
+                    "done",
+                    {
+                        "task_id": task_id,
+                        "state": "completed",
+                        "github_pr_url": state.get("github_pr_url"),
+                    },
+                )
+                return
+            if next_node in GraphBuilder.INTERRUPT_BEFORE:
+                yield _sse("interrupt", {"gate": next_node, "task_id": task_id, "waiting": "human"})
+            else:
+                yield _sse("state.update", {"task_id": task_id, "keys": list(state.keys())})
+
+        await asyncio.sleep(poll_every_s)
+        elapsed_total += poll_every_s
+        elapsed_since_heartbeat += poll_every_s
+        if elapsed_since_heartbeat >= heartbeat_every_s:
+            elapsed_since_heartbeat = 0.0
+            yield ": heartbeat\n\n"

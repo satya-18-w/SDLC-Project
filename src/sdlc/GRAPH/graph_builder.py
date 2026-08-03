@@ -121,10 +121,31 @@ class GraphBuilder:
     def setup_graph(self):
         """Compile the graph with interrupts at the human-in-the-loop gates."""
         self.build_sdlc_graph()
+        self._self_check()
         return self.builder.compile(
             interrupt_before=self.INTERRUPT_BEFORE,
             checkpointer=self.memory,
         )
+
+    def _self_check(self) -> None:
+        """Fail fast if a conditional-edge router targets an unregistered node.
+
+        Catches the class of bug where a router dict references a node name
+        that was renamed/removed/typoed elsewhere, which otherwise only
+        surfaces at runtime when that branch is first taken.
+        """
+        graph = self.builder
+        node_names = set(graph.nodes.keys()) | {C.START, C.END}
+        for source, branches in getattr(graph, "branches", {}).items():
+            for router_name, branch in branches.items():
+                targets = getattr(branch, "ends", None) or {}
+                target_names = targets.values() if isinstance(targets, dict) else targets
+                for target in target_names:
+                    if target not in node_names:
+                        raise ValueError(
+                            f"Graph self-check failed: router on '{source}' "
+                            f"references unregistered node '{target}'"
+                        )
 
     def save_graph(self, graph) -> None:
         """Persist a Mermaid PNG of the graph for documentation (best effort)."""

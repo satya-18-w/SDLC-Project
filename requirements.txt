@@ -17,6 +17,10 @@ python-dotenv>=1.0
 
 # Persistence
 upstash-redis>=0.15
+sqlalchemy>=2.0
+
+# Auth (Phase 1)
+google-auth>=2.30
 
 # Logging
 loguru>=0.7

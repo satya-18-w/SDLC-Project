@@ -9,13 +9,15 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 from src.sdlc.api.config import get_settings
-from src.sdlc.api.routers import workflow
+from src.sdlc.api.routers import auth, workflow
+from src.sdlc.INFRA.db import init_db
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
     logger.info(f"Starting {settings.app_name} v{settings.version} (provider={settings.llm_provider})")
+    init_db()
     yield
     logger.info("Shutting down.")
 
@@ -49,6 +51,7 @@ def create_app() -> FastAPI:
     def health() -> dict:
         return {"status": "ok", "app": settings.app_name, "version": settings.version}
 
+    app.include_router(auth.router)
     app.include_router(workflow.router)
     return app
 

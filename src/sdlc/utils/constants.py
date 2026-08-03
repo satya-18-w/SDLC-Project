@@ -49,6 +49,13 @@ APPROVED = "approved"
 FEEDBACK = "feedback"
 
 # ---------------------------------------------------------------------------
+# Revision guardrails
+# ---------------------------------------------------------------------------
+# Max number of FEEDBACK round-trips a gate allows before it is force-approved
+# so revise loops terminate deterministically instead of running forever.
+MAX_REVISIONS = 3
+
+# ---------------------------------------------------------------------------
 # State / node scheduling keys
 # ---------------------------------------------------------------------------
 NEXT_NODE = "next_node"
@@ -60,21 +67,34 @@ REGION_FIELDS = {
     "user_stories": "user_stories",
     "user_stories_feedback": "user_stories_feedback",
     "user_stories_review_status": "user_stories_review_status",
+    "user_stories_revision_count": "user_stories_revision_count",
+    "user_stories_guardrail_exhausted": "user_stories_guardrail_exhausted",
     "design_documents": "design_documents",
     "design_documents_feedback": "design_documents_feedback",
     "design_documents_review_status": "design_documents_review_status",
+    "design_documents_revision_count": "design_documents_revision_count",
+    "design_documents_guardrail_exhausted": "design_documents_guardrail_exhausted",
     "code_generated": "code_generated",
     "code_review_comments": "code_review_comments",
     "code_review_feedback": "code_review_feedback",
     "code_review_status": "code_review_status",
+    "code_review_revision_count": "code_review_revision_count",
+    "code_review_guardrail_exhausted": "code_review_guardrail_exhausted",
     "security_recommendations": "security_recommendations",
     "security_review_status": "security_review_status",
+    "security_review_feedback": "security_review_feedback",
+    "security_review_revision_count": "security_review_revision_count",
+    "security_review_guardrail_exhausted": "security_review_guardrail_exhausted",
     "test_cases": "test_cases",
     "test_cases_review_status": "test_cases_review_status",
     "test_cases_review_feedback": "test_cases_review_feedback",
+    "test_cases_revision_count": "test_cases_revision_count",
+    "test_cases_guardrail_exhausted": "test_cases_guardrail_exhausted",
     "qa_testing_comments": "qa_testing_comments",
     "qa_testing_status": "qa_testing_status",
     "qa_testing_feedback": "qa_testing_feedback",
+    "qa_testing_revision_count": "qa_testing_revision_count",
+    "qa_testing_guardrail_exhausted": "qa_testing_guardrail_exhausted",
     "deployment_status": "deployment_status",
     "deployment_feedback": "deployment_feedback",
     "artifacts": "artifacts",

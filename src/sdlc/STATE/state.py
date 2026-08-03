@@ -43,24 +43,51 @@ class SDLCState(TypedDict, total=False):
     user_stories: UserStoryList
     user_stories_feedback: str
     user_stories_review_status: str
+    user_stories_revision_count: int
+    user_stories_guardrail_exhausted: bool
     design_documents: DesignDocument
     design_documents_feedback: str
     design_documents_review_status: str
+    design_documents_revision_count: int
+    design_documents_guardrail_exhausted: bool
     code_generated: str
     code_review_comments: str
     code_review_feedback: str
     code_review_status: str
+    code_review_revision_count: int
+    code_review_guardrail_exhausted: bool
     security_recommendations: str
     security_review_status: str
+    security_review_feedback: str
+    security_review_revision_count: int
+    security_review_guardrail_exhausted: bool
     test_cases: str
     test_cases_review_status: str
     test_cases_review_feedback: str
+    test_cases_revision_count: int
+    test_cases_guardrail_exhausted: bool
     qa_testing_comments: str
     qa_testing_status: str
     qa_testing_feedback: str
+    qa_testing_revision_count: int
+    qa_testing_guardrail_exhausted: bool
     deployment_status: str
     deployment_feedback: str
     artifacts: dict[str, Optional[str]]
+    github_repo: Optional[str]
+    github_pr_url: Optional[str]
+
+
+def new_state(state: SDLCState, **updates: Any) -> SDLCState:
+    """Return a shallow-copied state with `updates` applied.
+
+    Centralizes the `new_state = dict(state); new_state["x"] = y; return
+    new_state` boilerplate that was duplicated (and easy to get subtly wrong)
+    across every node.
+    """
+    merged = dict(state)
+    merged.update(updates)
+    return merged  # type: ignore[return-value]
 
 
 # ---------------------------------------------------------------------------

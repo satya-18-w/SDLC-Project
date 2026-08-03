@@ -14,7 +14,7 @@ def executor() -> GraphExecutor:
 @pytest.fixture
 def run_to_review(executor):
     """Start a workflow and return a helper to advance through the review gates."""
-    def _advance(task_id, review_type, status="approved", feedback=""):
-        return executor.submit_review(task_id, review_type, status, feedback)
+    def _advance(task_id, review_type, status="approved", feedback="", owner_sub="test-user-sub"):
+        return executor.submit_review(task_id, review_type, status, feedback, owner_sub=owner_sub)
 
     return _advance

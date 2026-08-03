@@ -17,10 +17,13 @@ class SDLCRequest(BaseModel):
             "example": ["User can browse products", "User can add to cart and checkout"]
         },
     )
+    github_repo: Optional[str] = Field(
+        None,
+        description="Optional 'owner/repo' to work on (GitHub MCP integration, Phase 2)",
+    )
 
 
 class RequirementInput(BaseModel):
-    task_id: str = Field(..., description="Workflow task id returned by /start")
     requirements: list[str] = Field(
         ...,
         min_length=1,
@@ -29,7 +32,6 @@ class RequirementInput(BaseModel):
 
 
 class ReviewInput(BaseModel):
-    task_id: str = Field(..., description="Workflow task id returned by /start")
     review_type: str = Field(
         ...,
         description="One of: review_user_stories, review_design_documents, review_code, "

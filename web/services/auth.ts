@@ -48,7 +48,7 @@ export async function fetchMe(): Promise<UserProfile | null> {
 export async function logoutBackend(): Promise<void> {
   if (!isBackendConnected) return;
   try {
-    await fetch(`${BASE}/api/auth/logout`, { method: "POST", credentials: "include" });
+    await fetch(`${BASE}/auth/logout`, { method: "POST", credentials: "include" });
   } catch {
     /* best-effort */
   }

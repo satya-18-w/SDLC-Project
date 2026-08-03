@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from loguru import logger
 
-from src.sdlc.STATE.state import SDLCState, DesignDocument
+from src.sdlc.STATE.state import SDLCState, DesignDocument, new_state
 from src.sdlc.utils import constants as C
 from src.sdlc.utils.Utility import Utility
 
@@ -36,15 +36,16 @@ class DesignDocumentNode:
             design_feedback=design_feedback,
         )
 
-        new_state = dict(state)
-        new_state["design_documents"] = DesignDocument(
-            functional=functional_documents,
-            technical=technical_documents,
+        return new_state(
+            state,
+            design_documents=DesignDocument(
+                functional=functional_documents,
+                technical=technical_documents,
+            ),
+            design_documents_review_status="",
+            design_documents_feedback="",
+            **{C.NEXT_NODE: C.REVIEW_DESIGN_DOCUMENTS},
         )
-        new_state["design_documents_review_status"] = ""
-        new_state["design_documents_feedback"] = ""
-        new_state[C.NEXT_NODE] = C.REVIEW_DESIGN_DOCUMENTS
-        return new_state
 
     def generate_functional_design(
         self,
@@ -126,7 +127,8 @@ Maintain proper Markdown throughout. Do not invent technologies that were not re
         return response.content
 
     def review_design_documents(self, state: SDLCState) -> SDLCState:
-        """Review gate for design documents; router reads the review status."""
+        """Review gate for design documents; router reads the review status and
+        the guardrail counters set by ``GraphExecutor._apply_review``."""
         return state
 
     def revise_design_documents(self, state: SDLCState) -> SDLCState:
@@ -135,4 +137,8 @@ Maintain proper Markdown throughout. Do not invent technologies that were not re
 
     def review_design_documents_router(self, state: SDLCState) -> str:
         status = state.get("design_documents_review_status", "")
-        return C.APPROVED if status != C.FEEDBACK else C.FEEDBACK
+        if status != C.FEEDBACK:
+            return C.APPROVED
+        if state.get("design_documents_guardrail_exhausted"):
+            return C.APPROVED
+        return C.FEEDBACK

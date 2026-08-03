@@ -32,16 +32,31 @@ class GraphExecutor:
     def get_thread(self, task_id: str) -> dict:
         return {"configurable": {"thread_id": task_id}}
 
+    @staticmethod
+    def _check_owner(task_id: str, owner_sub: str) -> None:
+        """`task_id` is namespaced `"{user.sub}:sdlc-<hex>"` (docs/AUTH.md §6);
+        reject access to a task_id the requesting user doesn't own."""
+        if not task_id.startswith(f"{owner_sub}:"):
+            raise PermissionError(f"Task {task_id!r} is not owned by the requesting user")
+
     # ------------------------------------------------------------------
     # Start
     # ------------------------------------------------------------------
-    def start_workflow(self, project_name: str, requirements: list[str] | None = None) -> dict:
-        task_id = f"sdlc-{uuid.uuid4().hex[:12]}"
+    def start_workflow(
+        self,
+        project_name: str,
+        requirements: list[str] | None = None,
+        *,
+        owner_sub: str,
+        github_repo: str | None = None,
+    ) -> dict:
+        task_id = f"{owner_sub}:sdlc-{uuid.uuid4().hex[:12]}"
         thread = self.get_thread(task_id)
 
         initial = {
             "project_name": project_name,
             "requirements": requirements or [],
+            "github_repo": github_repo,
             C.NEXT_NODE: C.GET_USER_REQUIREMENTS,
         }
 
@@ -56,7 +71,8 @@ class GraphExecutor:
     # ------------------------------------------------------------------
     # User input / reviews
     # ------------------------------------------------------------------
-    def submit_requirements(self, task_id: str, requirements: list[str]) -> dict:
+    def submit_requirements(self, task_id: str, requirements: list[str], *, owner_sub: str) -> dict:
+        self._check_owner(task_id, owner_sub)
         state = get_state_from_store(task_id)
         if state is None:
             raise ValueError(f"Unknown task_id: {task_id}")
@@ -71,9 +87,12 @@ class GraphExecutor:
         review_type: str,
         status: str,
         feedback: str = "",
+        *,
+        owner_sub: str,
     ) -> dict:
         if review_type not in self.REVIEW_NODE_MAP:
             raise ValueError(f"Unsupported review type: {review_type}")
+        self._check_owner(task_id, owner_sub)
 
         state = get_state_from_store(task_id)
         if state is None:
@@ -85,24 +104,63 @@ class GraphExecutor:
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+    # Maps a review_type to the (status_key, feedback_key, count_key, exhausted_key)
+    # quadruple used to apply the review and bump its revision guardrail.
+    _REVIEW_FIELDS = {
+        C.REVIEW_USER_STORIES: (
+            "user_stories_review_status",
+            "user_stories_feedback",
+            "user_stories_revision_count",
+            "user_stories_guardrail_exhausted",
+        ),
+        C.REVIEW_DESIGN_DOCUMENTS: (
+            "design_documents_review_status",
+            "design_documents_feedback",
+            "design_documents_revision_count",
+            "design_documents_guardrail_exhausted",
+        ),
+        C.REVIEW_CODE: (
+            "code_review_status",
+            "code_review_feedback",
+            "code_review_revision_count",
+            "code_review_guardrail_exhausted",
+        ),
+        C.REVIEW_SECURITY_RECOMMENDATIONS: (
+            "security_review_status",
+            "security_review_feedback",
+            "security_review_revision_count",
+            "security_review_guardrail_exhausted",
+        ),
+        C.REVIEW_TEST_CASES: (
+            "test_cases_review_status",
+            "test_cases_review_feedback",
+            "test_cases_revision_count",
+            "test_cases_guardrail_exhausted",
+        ),
+        C.REVIEW_QA_TESTING: (
+            "qa_testing_status",
+            "qa_testing_feedback",
+            "qa_testing_revision_count",
+            "qa_testing_guardrail_exhausted",
+        ),
+    }
+
     def _apply_review(self, state: SDLCState, review_type: str, status: str, feedback: str) -> None:
-        if review_type == C.REVIEW_USER_STORIES:
-            state["user_stories_review_status"] = status
-            state["user_stories_feedback"] = feedback
-        elif review_type == C.REVIEW_DESIGN_DOCUMENTS:
-            state["design_documents_review_status"] = status
-            state["design_documents_feedback"] = feedback
-        elif review_type == C.REVIEW_CODE:
-            state["code_review_status"] = status
-            state["code_review_feedback"] = feedback
-        elif review_type == C.REVIEW_SECURITY_RECOMMENDATIONS:
-            state["security_review_status"] = status
-        elif review_type == C.REVIEW_TEST_CASES:
-            state["test_cases_review_status"] = status
-            state["test_cases_review_feedback"] = feedback
-        elif review_type == C.REVIEW_QA_TESTING:
-            state["qa_testing_status"] = status
-            state["qa_testing_feedback"] = feedback
+        status_key, feedback_key, count_key, exhausted_key = self._REVIEW_FIELDS[review_type]
+        state[status_key] = status
+        state[feedback_key] = feedback
+
+        # Revision guardrail: a review gate is reached again and again only via
+        # this executor path (nodes are resumed with `update_state(as_node=...)`,
+        # which never re-invokes the node function), so the round-trip count
+        # must be bumped here rather than inside the node body.
+        if status == C.FEEDBACK:
+            count = state.get(count_key, 0) + 1
+            state[count_key] = count
+            state[exhausted_key] = count >= C.MAX_REVISIONS
+        else:
+            state[count_key] = 0
+            state[exhausted_key] = False
 
     def _update_and_resume(self, task_id: str, state: SDLCState, as_node: str) -> dict:
         thread = self.get_thread(task_id)
@@ -120,13 +178,37 @@ class GraphExecutor:
         state = self.graph.get_state(self.get_thread(task_id)).values
         save_state_to_store(task_id, dict(state))
 
-    def get_updated_state(self, task_id: str) -> dict:
+    def get_updated_state(self, task_id: str, *, owner_sub: str) -> dict:
+        self._check_owner(task_id, owner_sub)
         state = get_state_from_store(task_id)
         if state is None:
             raise ValueError(f"Unknown task_id: {task_id}")
         return {"task_id": task_id, "state": self._serialize(state)}
 
-    def delete_task(self, task_id: str) -> None:
+    def resume(self, task_id: str, *, owner_sub: str) -> dict:
+        """Re-attach to a task's live checkpoint (e.g. after a client reload).
+
+        Only valid while the in-process LangGraph checkpoint is still live.
+        Rehydrating a checkpoint from `StateStore` after a server restart
+        needs a predecessor-aware `as_node` (to land back on the exact
+        interrupted gate rather than skip past it) and is scheduled for
+        Phase 4 alongside the Redis/pgvector memory work (docs/MEMORY.md §6).
+        """
+        self._check_owner(task_id, owner_sub)
+        if get_state_from_store(task_id) is None:
+            raise ValueError(f"Unknown task_id: {task_id}")
+
+        live = self.graph.get_state(self.get_thread(task_id)).values
+        if not live:
+            raise LookupError(
+                f"No active checkpoint for {task_id!r}; the server process "
+                "restarted since this task last ran. Cross-restart resume "
+                "lands in Phase 4 (see docs/MEMORY.md)."
+            )
+        return {"task_id": task_id, "state": self._serialize(live)}
+
+    def delete_task(self, task_id: str, *, owner_sub: str) -> None:
+        self._check_owner(task_id, owner_sub)
         delete_from_store(task_id)
 
     @staticmethod

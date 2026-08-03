@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from src.sdlc.STATE.state import SDLCState, UserStoryList
+from src.sdlc.STATE.state import SDLCState, UserStoryList, new_state
 from src.sdlc.utils import constants as C
 
 
@@ -71,19 +71,19 @@ Output ONLY valid JSON that matches the UserStoryList schema.
             except Exception:
                 user_stories = UserStoryList(user_stories=[])
 
-        state = dict(state)
-        state["user_stories"] = user_stories
-        state[C.NEXT_NODE] = C.REVIEW_USER_STORIES
         # reset any stale review markers so re-generation requires a fresh review
-        state["user_stories_review_status"] = ""
-        state["user_stories_feedback"] = ""
-        return state
+        return new_state(
+            state,
+            user_stories=user_stories,
+            user_stories_review_status="",
+            user_stories_feedback="",
+            **{C.NEXT_NODE: C.REVIEW_USER_STORIES},
+        )
 
     def review_user_stories(self, state: SDLCState) -> SDLCState:
-        """Review gate: status is supplied via the API layer (approved/feedback).
-
-        The router reads ``user_stories_review_status``; if empty, defaults to
-        approved so the pipeline can continue in auto mode.
+        """Review gate: status/feedback and the revision-guardrail counters are
+        supplied via the API layer (``GraphExecutor._apply_review``) before the
+        graph resumes here; the router reads them off state.
         """
         return state
 
@@ -94,7 +94,11 @@ Output ONLY valid JSON that matches the UserStoryList schema.
 
     def review_user_stories_router(self, state: SDLCState) -> str:
         status = state.get("user_stories_review_status", "")
-        return C.APPROVED if status != C.FEEDBACK else C.FEEDBACK
+        if status != C.FEEDBACK:
+            return C.APPROVED
+        if state.get("user_stories_guardrail_exhausted"):
+            return C.APPROVED
+        return C.FEEDBACK
 
     @staticmethod
     def _format_req(req) -> str:
