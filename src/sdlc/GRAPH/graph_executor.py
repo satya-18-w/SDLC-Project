@@ -1,120 +1,138 @@
-from src.sdlc.STATE.state import SDLCState
+"""High-level driver for the SDLC graph: start, feed input, resume, query."""
+from __future__ import annotations
+
 import uuid
-import src.sdlc.utils.constants as cons
-from src.sdlc.cache.redis_cache import flush_redis_cache,save_state_to_redis,get_state_from_redis
+
 from loguru import logger
+
+from src.sdlc.cache.redis_cache import (
+    delete_from_store,
+    get_state_from_store,
+    save_state_to_store,
+)
+from src.sdlc.STATE.state import SDLCState
+from src.sdlc.utils import constants as C
 
 
 class GraphExecutor:
-    def __init__(self,graph):
-        self.graph=graph
-        
-        
-    def get_tread(self,task_id):
-        return {"configurable":{"tread_id":task_id}}
-    
-    
-    def start_workflow(self,project_name: str):
-        task_id=f"sdlc-session-{uuid.uuid4().hex[:8]}"
-        thread=self.get_thread(task_id)
-        
-        state=None
-        for event in self.graph.stream({"project_name":project_name},thread,stream_mode="values"):
-            state=event
-            
-        current_state=self.graph.get_state(thread)
-        # Redis cache
-        
-        return {'task_id':task_id,"sstate":state}
-    
-    #User story Generation
-    def generate_stories(self,task_id:str,requirements:list[str]):
-        saved_state=get_state_from_redis(task_id)
-        if saved_state:
-            saved_state["requirements"]=requirements
-            saved_state["next_node"]=cons.REVIEW_USER_STORIES
-            
-            
-        return self.update_and_resume_graph(saved_state,task_id,"get_user_requirements")
-    
-    
-    def geaph_review_flow(self,task_id,status,feedback,review_type):
-        saved_state=get_state_from_redis(task_id)
-        
-        if saved_state:
-            if review_type == cons.REVIEW_USER_STORIES:
-                saved_state['user_stories_review_status'] = status
-                saved_state['user_stories_feedback'] = feedback
-                node_name = "review_user_stories"
-                saved_state['next_node'] = cons.REVIEW_USER_STORIES if status == "feedback" else cons.REVIEW_DESIGN_DOCUMENTS
-                
-                
-            elif review_type == cons.REVIEW_DESIGN_DOCUMENTS:
-                saved_state["design_documents_review_status"]=status
-                saved_state["design_document_feedback"]= feedback
-                node_name="review_design_document"
-                saved_state["next_node"]=cons.REVIEW_DESIGN_DOCUMENTS if status == "feedback" else cons.REVIEW_CODE
-                
-                
-            elif review_type == cons.REVIEW_CODE:
-                saved_state['code_review_status'] = status
-                saved_state['code_review_feedback'] = feedback
-                node_name = "code_review"
-                saved_state['next_node'] = cons.REVIEW_CODE if status == "feedback" else cons.REVIEW_SECURITY_RECOMMENDATIONS
-                
-            elif review_type == cons.REVIEW_SECURITY_RECOMMENDATIONS:
-                saved_state['security_review_status'] = status
-                saved_state['security_review_comments'] = feedback
-                node_name = "security_review"   
-                saved_state['next_node'] = cons.REVIEW_SECURITY_RECOMMENDATIONS if status == "feedback" else cons.REVIEW_TEST_CASES
-                
-            elif review_type == cons.REVIEW_TEST_CASES:
-                saved_state['test_case_review_status'] = status
-                saved_state['test_case_review_feedback'] = feedback
-                node_name = "review_test_cases" 
-                saved_state['next_node'] = cons.REVIEW_TEST_CASES if status == "feedback" else cons.REVIEW_QA_TESTING
-        
-            elif review_type == cons.REVIEW_QA_TESTING:
-                saved_state['qa_testing_status'] = status
-                saved_state['qa_testing_feedback'] = feedback
-                node_name = "qa_review"  
-                saved_state['next_node'] = cons.REVIEW_QA_TESTING if status == "feedback" else cons.END_NODE
-                
-            else:
-                raise ValueError(f"Unsupported review type: {review_type}")
-            
-        return self.update_and_resume_graph(saved_state,task_id,node_name)
-    
-    
-    def update_and_resume_grph(self,saved_state,task_id,as_node):
-        graph=self.graph
-        
-        thread=self.get_thread(task_id)
-        graph.update_state(thread,saved_state,as_node=as_node)
-        
-        
-        # Resume the graph
-        state=None
-        for event in graph.stream(None,thread,stream_node="values"):
-            
-            logger.debug(f"Event Recived: {event}")
-            state=event
-        
-        
-        # Saving the state before asking the product ownler for review
-        current_state=graph.get_state(thread)
-        
-        
-        save_state_to_redis(task_id,current_state)
-        return {"task_id":task_id,"state":state}
-    
-    def get_updated_state(self, task_id):
-        saved_state = get_state_from_redis(task_id)
-        return {"task_id" : task_id, "state": saved_state}
-    
-    
-    
-        
-        
-        
-        
+    """Orchestrates the compiled LangGraph around the human-in-the-loop flow."""
+
+    REVIEW_NODE_MAP = {
+        C.REVIEW_USER_STORIES: C.REVIEW_USER_STORIES,
+        C.REVIEW_DESIGN_DOCUMENTS: C.REVIEW_DESIGN_DOCUMENTS,
+        C.REVIEW_CODE: C.CODE_REVIEW,
+        C.REVIEW_SECURITY_RECOMMENDATIONS: C.SECURITY_REVIEW,
+        C.REVIEW_TEST_CASES: C.REVIEW_TEST_CASES,
+        C.REVIEW_QA_TESTING: C.QA_REVIEW,
+    }
+
+    def __init__(self, graph) -> None:
+        self.graph = graph
+
+    def get_thread(self, task_id: str) -> dict:
+        return {"configurable": {"thread_id": task_id}}
+
+    # ------------------------------------------------------------------
+    # Start
+    # ------------------------------------------------------------------
+    def start_workflow(self, project_name: str, requirements: list[str] | None = None) -> dict:
+        task_id = f"sdlc-{uuid.uuid4().hex[:12]}"
+        thread = self.get_thread(task_id)
+
+        initial = {
+            "project_name": project_name,
+            "requirements": requirements or [],
+            C.NEXT_NODE: C.GET_USER_REQUIREMENTS,
+        }
+
+        # First stream reaches the `get_user_requirements` interrupt and stops.
+        state = None
+        for event in self.graph.stream(initial, thread, stream_mode="values"):
+            state = event
+
+        self._persist(task_id)
+        return {"task_id": task_id, "state": self._serialize(state)}
+
+    # ------------------------------------------------------------------
+    # User input / reviews
+    # ------------------------------------------------------------------
+    def submit_requirements(self, task_id: str, requirements: list[str]) -> dict:
+        state = get_state_from_store(task_id)
+        if state is None:
+            raise ValueError(f"Unknown task_id: {task_id}")
+
+        state["requirements"] = requirements
+        state[C.NEXT_NODE] = C.GENERATE_USER_STORIES
+        return self._update_and_resume(task_id, state, C.GET_USER_REQUIREMENTS)
+
+    def submit_review(
+        self,
+        task_id: str,
+        review_type: str,
+        status: str,
+        feedback: str = "",
+    ) -> dict:
+        if review_type not in self.REVIEW_NODE_MAP:
+            raise ValueError(f"Unsupported review type: {review_type}")
+
+        state = get_state_from_store(task_id)
+        if state is None:
+            raise ValueError(f"Unknown task_id: {task_id}")
+
+        self._apply_review(state, review_type, status, feedback)
+        return self._update_and_resume(task_id, state, self.REVIEW_NODE_MAP[review_type])
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+    def _apply_review(self, state: SDLCState, review_type: str, status: str, feedback: str) -> None:
+        if review_type == C.REVIEW_USER_STORIES:
+            state["user_stories_review_status"] = status
+            state["user_stories_feedback"] = feedback
+        elif review_type == C.REVIEW_DESIGN_DOCUMENTS:
+            state["design_documents_review_status"] = status
+            state["design_documents_feedback"] = feedback
+        elif review_type == C.REVIEW_CODE:
+            state["code_review_status"] = status
+            state["code_review_feedback"] = feedback
+        elif review_type == C.REVIEW_SECURITY_RECOMMENDATIONS:
+            state["security_review_status"] = status
+        elif review_type == C.REVIEW_TEST_CASES:
+            state["test_cases_review_status"] = status
+            state["test_cases_review_feedback"] = feedback
+        elif review_type == C.REVIEW_QA_TESTING:
+            state["qa_testing_status"] = status
+            state["qa_testing_feedback"] = feedback
+
+    def _update_and_resume(self, task_id: str, state: SDLCState, as_node: str) -> dict:
+        thread = self.get_thread(task_id)
+        self.graph.update_state(thread, dict(state), as_node=as_node)
+
+        last_state = None
+        for event in self.graph.stream(None, thread, stream_mode="values"):
+            logger.debug(f"Event received: {event}")
+            last_state = event
+
+        self._persist(task_id)
+        return {"task_id": task_id, "state": self._serialize(last_state)}
+
+    def _persist(self, task_id: str) -> None:
+        state = self.graph.get_state(self.get_thread(task_id)).values
+        save_state_to_store(task_id, dict(state))
+
+    def get_updated_state(self, task_id: str) -> dict:
+        state = get_state_from_store(task_id)
+        if state is None:
+            raise ValueError(f"Unknown task_id: {task_id}")
+        return {"task_id": task_id, "state": self._serialize(state)}
+
+    def delete_task(self, task_id: str) -> None:
+        delete_from_store(task_id)
+
+    @staticmethod
+    def _serialize(state) -> dict | None:
+        if state is None:
+            return None
+        from src.sdlc.STATE.state import state_to_dict
+
+        return state_to_dict(dict(state))
