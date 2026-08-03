@@ -91,6 +91,14 @@ def submit_review(
     return _ok(result, "Review applied.")
 
 
+@router.get("", summary="List the current user's workflows")
+def list_workflows(
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+) -> dict:
+    return {"items": executor.list_tasks(owner_sub=user.sub)}
+
+
 @router.post("/{task_id}/resume", response_model=SDLCResponse, summary="Resume from the stored checkpoint")
 def resume_workflow(
     task_id: str,

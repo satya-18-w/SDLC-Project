@@ -42,6 +42,11 @@ class Settings:
     )
     github_client_id: str = field(default_factory=lambda: os.getenv("GITHUB_CLIENT_ID", ""))
     github_client_secret: str = field(default_factory=lambda: os.getenv("GITHUB_CLIENT_SECRET", ""))
+    github_redirect_uri: str = field(
+        default_factory=lambda: os.getenv(
+            "GITHUB_REDIRECT_URI", "http://localhost:8000/api/v1/integrations/github/callback"
+        )
+    )
     mock_github_mcp: bool = field(
         default_factory=lambda: os.getenv("MOCK_GITHUB_MCP", "false").lower() in {"1", "true", "yes"}
     )

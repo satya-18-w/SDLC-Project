@@ -165,3 +165,31 @@ def test_resume_still_rejects_wrong_owner():
 
     with pytest.raises(PermissionError):
         ex1.resume(tid, owner_sub="someone-else")
+
+
+def test_list_tasks_returns_only_this_owners_live_tasks(executor):
+    # Unique owner_sub so this doesn't pick up tasks other tests created
+    # under the shared OWNER constant in the same in-memory StateStore.
+    mine = "list-test-owner-A"
+    other = "list-test-owner-B"
+
+    tid1 = executor.start_workflow("Alpha", [], owner_sub=mine)["task_id"]
+    tid2 = executor.start_workflow("Beta", [], owner_sub=mine)["task_id"]
+    other_tid = executor.start_workflow("Gamma", [], owner_sub=other)["task_id"]
+
+    items = executor.list_tasks(owner_sub=mine)
+    task_ids = {item["task_id"] for item in items}
+    assert task_ids == {tid1, tid2}
+    assert other_tid not in task_ids
+
+    names = {item["state"]["project_name"] for item in items}
+    assert names == {"Alpha", "Beta"}
+
+
+def test_list_tasks_excludes_deleted_tasks(executor):
+    owner = "list-test-owner-delete"
+    tid = executor.start_workflow("Deleteme", [], owner_sub=owner)["task_id"]
+    assert tid in {item["task_id"] for item in executor.list_tasks(owner_sub=owner)}
+
+    executor.delete_task(tid, owner_sub=owner)
+    assert executor.list_tasks(owner_sub=owner) == []

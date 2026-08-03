@@ -41,6 +41,11 @@ class StateStore:
     def delete(self, task_id: str) -> None:
         raise NotImplementedError
 
+    def list_task_ids(self, owner_sub: str) -> list[str]:
+        """Returns every live task_id namespaced `"{owner_sub}:..."` (docs/AUTH.md
+        §6), for the "list my workflows" dashboard/sessions/artifacts views."""
+        raise NotImplementedError
+
 
 class _MemoryStore(StateStore):
     """Thread-safe in-memory store for local development / tests."""
@@ -57,14 +62,26 @@ class _MemoryStore(StateStore):
     def delete(self, task_id: str) -> None:
         self._data.pop(task_id, None)
 
+    def list_task_ids(self, owner_sub: str) -> list[str]:
+        prefix = f"{owner_sub}:"
+        return [tid for tid in self._data if tid.startswith(prefix)]
+
 
 class _RedisStore(StateStore):
+    # A parallel per-owner index, since Upstash Redis has no "list keys by
+    # prefix" that's safe to run in production (KEYS/SCAN over the whole
+    # keyspace). Self-healing: `list_task_ids` prunes members whose task_id
+    # key has already expired/been deleted, so a TTL expiry (which the SET
+    # itself doesn't track per-member) doesn't leak a stale entry forever.
+    _INDEX_PREFIX = "sdlc:owner_tasks:"
+
     def __init__(self, url: str, token: str) -> None:
         self._client = Redis(url=url, token=token)
 
     def save(self, task_id: str, state: SDLCState) -> None:
         payload = json.dumps(state_to_dict(state), cls=_SafeEncoder)
         self._client.set(task_id, payload, ex=TTL_SECONDS)
+        self._client.sadd(self._index_key(task_id), task_id)
 
     def load(self, task_id: str) -> Optional[SDLCState]:
         raw = self._client.get(task_id)
@@ -74,6 +91,23 @@ class _RedisStore(StateStore):
 
     def delete(self, task_id: str) -> None:
         self._client.delete(task_id)
+        self._client.srem(self._index_key(task_id), task_id)
+
+    def list_task_ids(self, owner_sub: str) -> list[str]:
+        index_key = f"{self._INDEX_PREFIX}{owner_sub}"
+        members = self._client.smembers(index_key) or []
+        live: list[str] = []
+        for task_id in members:
+            if self._client.get(task_id):
+                live.append(task_id)
+            else:
+                self._client.srem(index_key, task_id)
+        return live
+
+    @classmethod
+    def _index_key(cls, task_id: str) -> str:
+        owner_sub = task_id.split(":", 1)[0]
+        return f"{cls._INDEX_PREFIX}{owner_sub}"
 
 
 class _SafeEncoder(json.JSONEncoder):
@@ -116,6 +150,10 @@ def get_state_from_store(task_id: str) -> Optional[SDLCState]:
 
 def delete_from_store(task_id: str) -> None:
     _store().delete(task_id)
+
+
+def list_task_ids_from_store(owner_sub: str) -> list[str]:
+    return _store().list_task_ids(owner_sub)
 
 
 def is_redis_backed() -> bool:

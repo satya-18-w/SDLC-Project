@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
 from src.sdlc.api.config import Settings, get_settings
 from src.sdlc.api.dependencies import get_github_tool_caller
-from src.sdlc.AUTH.deps import require_user
+from src.sdlc.AUTH.deps import GITHUB_OAUTH_PENDING_COOKIE, require_user
+from src.sdlc.AUTH.oauth import generate_opaque_token
 from src.sdlc.INFRA.db import get_db
 from src.sdlc.INFRA.encryption import get_encryptor
 from src.sdlc.INFRA.models import OAuthAccount, User
@@ -23,16 +25,15 @@ def _github_account(db: Session, user: User) -> OAuthAccount | None:
     return db.query(OAuthAccount).filter_by(user_id=user.id, provider="github").one_or_none()
 
 
-@router.post("/connect", response_model=GithubStatus, summary="Exchange a GitHub OAuth code and connect the account")
-def connect(
-    body: GithubConnectInput,
-    user: User = Depends(require_user),
-    db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-) -> GithubStatus:
-    client = GitHubOAuthClient(settings.github_client_id, settings.github_client_secret)
+def _oauth_client(settings: Settings) -> GitHubOAuthClient:
+    return GitHubOAuthClient(
+        settings.github_client_id, settings.github_client_secret, settings.github_redirect_uri
+    )
+
+
+def _connect_account(db: Session, user: User, client: GitHubOAuthClient, code: str) -> GithubStatus:
     try:
-        tokens = client.exchange_code(body.code)
+        tokens = client.exchange_code(code)
     except Exception as e:  # noqa: BLE001 - surface as a client-facing error, not a 500
         raise HTTPException(status_code=400, detail=f"GitHub OAuth exchange failed: {e}")
 
@@ -56,6 +57,60 @@ def connect(
     db.commit()
 
     return GithubStatus(connected=True, username=username)
+
+
+@router.get("/login", summary="Redirect to GitHub's OAuth consent screen")
+def login(
+    user: User = Depends(require_user),
+    settings: Settings = Depends(get_settings),
+) -> RedirectResponse:
+    """Requires an existing app session (`require_user`) — this connects
+    GitHub to the already-logged-in user, it isn't itself a login method."""
+    state = generate_opaque_token()
+    url = _oauth_client(settings).build_authorization_url(state=state)
+    response = RedirectResponse(url, status_code=302)
+    response.set_cookie(
+        GITHUB_OAUTH_PENDING_COOKIE,
+        state,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        max_age=600,
+    )
+    return response
+
+
+@router.get("/callback", summary="GitHub OAuth callback")
+def callback(
+    request: Request,
+    code: str,
+    state: str,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> RedirectResponse:
+    pending_state = request.cookies.get(GITHUB_OAUTH_PENDING_COOKIE)
+    if not pending_state or state != pending_state:
+        raise HTTPException(status_code=400, detail="Invalid state (possible CSRF)")
+
+    _connect_account(db, user, _oauth_client(settings), code)
+
+    response = RedirectResponse(f"{settings.frontend_url}/settings?github=connected", status_code=302)
+    response.delete_cookie(GITHUB_OAUTH_PENDING_COOKIE)
+    return response
+
+
+@router.post("/connect", response_model=GithubStatus, summary="Exchange a GitHub OAuth code and connect the account")
+def connect(
+    body: GithubConnectInput,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> GithubStatus:
+    """Same exchange as `/callback`, callable directly with an already-obtained
+    `code` (e.g. a non-redirect client). `/login` + `/callback` is the path a
+    browser actually uses."""
+    return _connect_account(db, user, _oauth_client(settings), body.code)
 
 
 @router.get("/status", response_model=GithubStatus, summary="GitHub connection status")

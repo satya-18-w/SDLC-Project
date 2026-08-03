@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/services/api";
+import { useWorkflowStream } from "@/hooks/use-workflow-stream";
 import type {
   ReviewType,
   StartWorkflowInput,
@@ -11,9 +12,13 @@ import type {
 } from "@/types/workflow";
 
 const POLL_INTERVAL = 700;
+// SSE already invalidates on every server-side event; fall back to a slow
+// poll instead of no poll at all in case an event is ever missed.
+const SSE_CONNECTED_POLL_INTERVAL = 5000;
 
 export function useWorkflow(taskId: string | null) {
   const queryClient = useQueryClient();
+  const { connected: streaming } = useWorkflowStream(taskId);
 
   const query = useQuery<WorkflowSnapshot>({
     queryKey: ["workflow", taskId],
@@ -22,7 +27,8 @@ export function useWorkflow(taskId: string | null) {
     refetchInterval: (q) => {
       const status = q.state.data?.status;
       // Keep polling while agents are working; pause when awaiting input or done.
-      return status === "running" || status === "idle" ? POLL_INTERVAL : false;
+      if (status !== "running" && status !== "idle") return false;
+      return streaming ? SSE_CONNECTED_POLL_INTERVAL : POLL_INTERVAL;
     },
     refetchIntervalInBackground: false,
   });

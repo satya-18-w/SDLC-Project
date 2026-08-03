@@ -179,6 +179,7 @@ function buildArtifacts(state: BackendSdlcState, taskId: string, projectName: st
     .filter(([, path]) => Boolean(path))
     .map(([name, path]) => ({
       id: slugify(name),
+      key: name,
       stage: "deploy" as StageKey,
       name: name.replace(/_/g, " "),
       filename: path ?? name,
@@ -267,6 +268,9 @@ export function buildWorkflowSnapshot(
     reviews: buildReviews(state, awaitingNode),
     activity,
     artifacts: buildArtifacts(state, taskId, projectName),
+    deploymentStatus: state.deployment_status,
+    deploymentFeedback: state.deployment_feedback,
+    githubPrUrl: state.github_pr_url,
     createdAt: fallback.createdAt ?? Date.now(),
     updatedAt: Date.now(),
   };

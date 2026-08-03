@@ -17,6 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
+import { GithubPanel } from "@/components/integrations/github-panel";
 import { useSession } from "@/providers/session-provider";
 
 const profileSchema = z.object({
@@ -203,7 +204,6 @@ function ApiKeysTab() {
 
 function IntegrationsTab() {
   const integrations = [
-    { name: "GitHub", desc: "Sync generated code to repositories", available: true },
     { name: "Docker", desc: "Execute and package generated applications", available: true },
     { name: "Kubernetes", desc: "Deploy workflows to a cluster", available: true },
     { name: "MCP Servers", desc: "Model Context Protocol tool servers", available: false },
@@ -211,6 +211,7 @@ function IntegrationsTab() {
   ];
   return (
     <div className="space-y-2">
+      <GithubPanel />
       {integrations.map((i) => (
         <div key={i.name} className="flex items-center justify-between rounded-xl border bg-card p-4">
           <div className="flex items-center gap-3">

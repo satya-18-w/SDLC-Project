@@ -4,17 +4,30 @@ GitHub returns an opaque access token, no id_token to verify."""
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 
+AUTHORIZATION_ENDPOINT = "https://github.com/login/oauth/authorize"
 TOKEN_ENDPOINT = "https://github.com/login/oauth/access_token"
 USER_ENDPOINT = "https://api.github.com/user"
 
 
 class GitHubOAuthClient:
-    def __init__(self, client_id: str, client_secret: str) -> None:
+    def __init__(self, client_id: str, client_secret: str, redirect_uri: str | None = None) -> None:
         self.client_id = client_id
         self.client_secret = client_secret
+        self.redirect_uri = redirect_uri
+
+    def build_authorization_url(self, *, state: str) -> str:
+        params = {
+            "client_id": self.client_id,
+            "scope": "repo",
+            "state": state,
+        }
+        if self.redirect_uri:
+            params["redirect_uri"] = self.redirect_uri
+        return f"{AUTHORIZATION_ENDPOINT}?{urlencode(params)}"
 
     def exchange_code(self, code: str) -> dict[str, Any]:
         response = httpx.post(

@@ -29,10 +29,11 @@ async function ghRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-/** Redirect to backend GitHub OAuth consent. */
+/** Redirect to backend GitHub OAuth consent (the backend then exchanges the
+ * code and redirects back to `/settings?github=connected`). */
 export function connectGithub() {
   if (!isBackendConnected) return false;
-  window.location.href = `${BASE}/api/v1/integrations/github/connect`;
+  window.location.href = `${BASE}/api/v1/integrations/github/login`;
   return true;
 }
 

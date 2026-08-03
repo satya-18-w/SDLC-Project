@@ -183,6 +183,27 @@ def test_delete_task():
     assert r.status_code == 404
 
 
+def test_list_workflows_returns_only_this_users_tasks():
+    other = _authed_client(sub="list-owner-other")
+    mine = _authed_client(sub="list-owner-mine")
+
+    tid = mine.post("/api/v1/workflow/start", json={"project_name": "Mine"}).json()["task_id"]
+    other.post("/api/v1/workflow/start", json={"project_name": "Theirs"})
+
+    r = mine.get("/api/v1/workflow")
+    assert r.status_code == 200
+    items = r.json()["items"]
+    task_ids = {item["task_id"] for item in items}
+    assert tid in task_ids
+    assert all(t.startswith("list-owner-mine:") for t in task_ids)
+
+
+def test_list_workflows_requires_auth():
+    anon = TestClient(app)
+    r = anon.get("/api/v1/workflow")
+    assert r.status_code == 401
+
+
 @pytest.mark.asyncio
 async def test_stream_emits_interrupt_then_done():
     # Exercise the SSE generator directly rather than through a live HTTP

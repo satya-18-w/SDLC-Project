@@ -83,6 +83,10 @@ export type ArtifactType = "markdown" | "code" | "report";
 
 export interface Artifact {
   id: string;
+  /** Raw backend `state.artifacts` dict key (e.g. `"User_Stories"`) - what
+   * `GET /workflow/{id}/artifacts/{key}` expects, distinct from the
+   * human-readable `name` and the server-side `filename` path. */
+  key: string;
   stage: StageKey;
   name: string;
   filename: string;
@@ -108,6 +112,9 @@ export interface WorkflowSnapshot {
   reviews: Review[];
   activity: AgentActivity[];
   artifacts: Artifact[];
+  deploymentStatus?: string;
+  deploymentFeedback?: string;
+  githubPrUrl?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -116,6 +123,8 @@ export interface StartWorkflowInput {
   projectName: string;
   description: string;
   requirements?: string[];
+  /** `owner/repo` to publish generated code to on deployment (optional). */
+  githubRepo?: string;
 }
 
 export interface SubmitReviewInput {

@@ -11,6 +11,7 @@ from src.sdlc.INFRA.models import OAuthAccount, User, UserSession
 
 SESSION_COOKIE = "sdlc_session"
 OAUTH_PENDING_COOKIE = "sdlc_oauth_pending"
+GITHUB_OAUTH_PENDING_COOKIE = "sdlc_github_oauth_pending"
 
 
 class SessionService:

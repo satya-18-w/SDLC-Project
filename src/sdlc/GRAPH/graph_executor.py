@@ -8,6 +8,7 @@ from loguru import logger
 from src.sdlc.cache.redis_cache import (
     delete_from_store,
     get_state_from_store,
+    list_task_ids_from_store,
     save_state_to_store,
 )
 from src.sdlc.STATE.state import SDLCState
@@ -221,6 +222,16 @@ class GraphExecutor:
     def delete_task(self, task_id: str, *, owner_sub: str) -> None:
         self._check_owner(task_id, owner_sub)
         delete_from_store(task_id)
+
+    def list_tasks(self, *, owner_sub: str) -> list[dict]:
+        """Returns `{task_id, state}` for every live task owned by `owner_sub`
+        (dashboard/sessions/artifacts views)."""
+        items = []
+        for task_id in list_task_ids_from_store(owner_sub):
+            state = get_state_from_store(task_id)
+            if state is not None:
+                items.append({"task_id": task_id, "state": self._serialize(state)})
+        return items
 
     @staticmethod
     def _serialize(state) -> dict | None:

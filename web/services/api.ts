@@ -87,6 +87,7 @@ class HttpApiClient implements ApiClient {
         project_name: input.projectName,
         description: input.description,
         requirements: input.requirements,
+        github_repo: input.githubRepo,
       }),
     }).then((r) => this.workflowResponse(r));
   }

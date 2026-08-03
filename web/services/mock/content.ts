@@ -269,6 +269,7 @@ export function buildArtifact(stage: StageKey, projectName: string, seed: string
   const now = Date.now();
   return {
     id: stage,
+    key: stage,
     stage,
     name: meta.name,
     filename: meta.filename,

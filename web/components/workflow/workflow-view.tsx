@@ -9,6 +9,7 @@ import {
   Check,
   Download,
   ExternalLink,
+  GitPullRequest,
   PartyPopper,
   Trash2,
   Package,
@@ -219,9 +220,35 @@ export function WorkflowView({ taskId }: { taskId: string }) {
               <span className="font-medium text-foreground">{snapshot.projectName}</span>.
               Browse and download them from the artifact center.
             </p>
-            <Button className="mt-4" size="sm" onClick={() => router.push(`/artifacts?task=${taskId}`)}>
-              Open artifact center <ArrowRight className="size-3.5" />
-            </Button>
+            {snapshot.githubPrUrl ? (
+              <p className="mt-3 flex items-center gap-1.5 text-sm">
+                <GitPullRequest className="size-4 text-muted-foreground" />
+                <a
+                  href={snapshot.githubPrUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-primary hover:underline"
+                >
+                  View the draft pull request <ExternalLink className="inline size-3" />
+                </a>
+              </p>
+            ) : (
+              snapshot.deploymentFeedback && (
+                <p className="mt-3 text-sm text-muted-foreground">{snapshot.deploymentFeedback}</p>
+              )
+            )}
+            <div className="mt-4 flex items-center gap-2">
+              <Button size="sm" onClick={() => router.push(`/artifacts?task=${taskId}`)}>
+                Open artifact center <ArrowRight className="size-3.5" />
+              </Button>
+              {snapshot.githubPrUrl && (
+                <Button variant="outline" size="sm" asChild>
+                  <a href={snapshot.githubPrUrl} target="_blank" rel="noreferrer">
+                    Open PR <ExternalLink className="size-3.5" />
+                  </a>
+                </Button>
+              )}
+            </div>
           </motion.div>
         )}
 
@@ -254,13 +281,13 @@ export function WorkflowView({ taskId }: { taskId: string }) {
                       v{a.version} · {(a.bytes / 1024).toFixed(1)} KB
                     </p>
                   </div>
-                  <a
-                    href={`#artifact-${a.id}`}
-                    onClick={(e) => e.preventDefault()}
+                  <button
+                    type="button"
+                    onClick={() => router.push(`/artifacts?task=${taskId}&a=${a.id}`)}
                     className="text-xs font-medium text-primary opacity-0 transition-opacity group-hover:opacity-100"
                   >
                     View
-                  </a>
+                  </button>
                 </div>
               ))}
             </div>

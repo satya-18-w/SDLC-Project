@@ -114,6 +114,43 @@ def test_repos_requires_connection():
     assert r.status_code == 400
 
 
+def test_login_redirects_to_github_with_state_cookie():
+    r = client.get("/api/v1/integrations/github/login", follow_redirects=False)
+    assert r.status_code == 302
+    location = r.headers["location"]
+    assert location.startswith("https://github.com/login/oauth/authorize?")
+    assert "sdlc_github_oauth_pending" in r.cookies
+
+    state = r.cookies["sdlc_github_oauth_pending"]
+    assert f"state={state}" in location
+
+
+def test_callback_exchanges_code_and_redirects_to_frontend():
+    login_resp = client.get("/api/v1/integrations/github/login", follow_redirects=False)
+    state = login_resp.cookies["sdlc_github_oauth_pending"]
+    client.cookies.set("sdlc_github_oauth_pending", state)
+
+    r = client.get(
+        f"/api/v1/integrations/github/callback?code=xyz789&state={state}", follow_redirects=False
+    )
+    assert r.status_code == 302
+    assert r.headers["location"].endswith("/settings?github=connected")
+
+    status = client.get("/api/v1/integrations/github/status")
+    assert status.json() == {"connected": True, "username": "octocat"}
+    client.delete("/api/v1/integrations/github")  # reset for other tests
+
+
+def test_callback_rejects_mismatched_state():
+    client.get("/api/v1/integrations/github/login", follow_redirects=False)
+    client.cookies.set("sdlc_github_oauth_pending", "some-valid-looking-state")
+
+    r = client.get(
+        "/api/v1/integrations/github/callback?code=xyz789&state=wrong-state", follow_redirects=False
+    )
+    assert r.status_code == 400
+
+
 def test_integrations_require_auth():
     anon = TestClient(app)
     r = anon.get("/api/v1/integrations/github/status")
