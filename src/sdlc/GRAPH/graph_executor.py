@@ -54,6 +54,7 @@ class GraphExecutor:
         thread = self.get_thread(task_id)
 
         initial = {
+            "owner_sub": owner_sub,
             "project_name": project_name,
             "requirements": requirements or [],
             "github_repo": github_repo,

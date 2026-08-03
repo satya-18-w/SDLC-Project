@@ -62,6 +62,7 @@ NEXT_NODE = "next_node"
 
 REGION_FIELDS = {
     "next_node": NEXT_NODE,
+    "owner_sub": "owner_sub",
     "project_name": "project_name",
     "requirements": "requirements",
     "user_stories": "user_stories",
@@ -98,4 +99,6 @@ REGION_FIELDS = {
     "deployment_status": "deployment_status",
     "deployment_feedback": "deployment_feedback",
     "artifacts": "artifacts",
+    "github_repo": "github_repo",
+    "github_pr_url": "github_pr_url",
 }

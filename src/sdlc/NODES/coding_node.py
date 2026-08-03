@@ -1,7 +1,9 @@
 """Nodes for code generation, review, testing, QA and deployment."""
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 
 from loguru import logger
 
@@ -13,9 +15,47 @@ from src.sdlc.utils.Utility import Utility
 class CodingNode:
     """Nodes handling code generation, security review, testing, QA and deployment."""
 
-    def __init__(self, llm):
+    def __init__(self, llm, github_tool_caller=None, github_token_resolver=None):
         self.llm = llm
         self.utility = Utility()
+        self.github_tool_caller = github_tool_caller
+        self.github_token_resolver = github_token_resolver
+
+    # ------------------------------------------------------------------
+    # GitHub MCP helpers (docs/GITHUB_MCP.md §5)
+    # ------------------------------------------------------------------
+    def _github_token_for(self, state: SDLCState) -> str | None:
+        if not (self.github_tool_caller and self.github_token_resolver):
+            return None
+        owner_sub = state.get("owner_sub")
+        if not owner_sub:
+            return None
+        return self.github_token_resolver(owner_sub)
+
+    def _fetch_repo_context(self, state: SDLCState) -> str:
+        """Best-effort: list existing files in the connected repo so codegen
+        matches conventions instead of overwriting unrelated files. Silent
+        no-op (never blocks codegen) if no repo is connected or the MCP call
+        fails — this is a quality nicety, not a required step."""
+        repo = state.get("github_repo")
+        token = self._github_token_for(state)
+        if not repo or not token:
+            return ""
+        try:
+            result = asyncio.run(
+                self.github_tool_caller.call_tool(
+                    "github",
+                    "list_files",
+                    {"repo": repo},
+                    env_overrides={"GITHUB_PERSONAL_ACCESS_TOKEN": token},
+                )
+            )
+        except Exception:  # noqa: BLE001 - repo context is optional
+            return ""
+        if not result.ok or not result.data:
+            return ""
+        files = result.data if isinstance(result.data, list) else []
+        return "\n".join(f"- {f}" for f in files[:50])
 
     # ------------------------------------------------------------------
     # Code generation + code review
@@ -31,6 +71,7 @@ class CodingNode:
             "security_recommendations", ""
         )
         qa_feedback = state.get("qa_testing_feedback", "")
+        repo_context = self._fetch_repo_context(state)
 
         prompt = f"""
 Generate a complete Python project organized as multiple code files based on the
@@ -55,6 +96,7 @@ TECHNICAL DESIGN DOCUMENT:
 {f"Note: Incorporate the following code review feedback: {code_feedback}" if code_feedback else ""}
 {f"Note: Apply the following security recommendations: {security_feedback}" if security_feedback else ""}
 {f"Note: Address the following QA testing feedback: {qa_feedback}" if qa_feedback else ""}
+{f"Existing files in the connected repository (match these conventions, avoid overwriting unrelated files):\\n{repo_context}" if repo_context else ""}
 
 Instructions:
 - Structure the output as multiple files (e.g. main.py, models.py, services.py), each separated clearly.
@@ -264,9 +306,57 @@ Provide results in the format:
         return C.FEEDBACK
 
     # ------------------------------------------------------------------
-    # Deployment
+    # Deployment / GitHub publish (docs/GITHUB_MCP.md §6)
     # ------------------------------------------------------------------
     def deployment(self, state: SDLCState) -> SDLCState:
+        """Publishes to the connected GitHub repo when one is available for
+        this run's owner; otherwise falls back to the LLM-simulated
+        deployment report so the app stays runnable with `MOCK_LLM=1` and no
+        GitHub connection configured."""
+        token = self._github_token_for(state)
+        repo = state.get("github_repo")
+        if repo and token:
+            return self._publish_to_github(state, repo, token)
+        return self._simulate_deployment(state)
+
+    def _publish_to_github(self, state: SDLCState, repo: str, token: str) -> SDLCState:
+        from src.sdlc.mcp.github_agent import GitHubPublishAgent
+
+        logger.info(f"------- Publishing to GitHub repo {repo} -------")
+        agent = GitHubPublishAgent(self.github_tool_caller)
+        result = asyncio.run(
+            agent.publish(
+                task_id=self._task_id_for(state),
+                project_name=state.get("project_name", "Project"),
+                repo=repo,
+                files=self._split_code_files(state.get("code_generated", "")),
+                summary_sections={
+                    "User Stories": self.utility.format_user_stories(state.get("user_stories")),
+                    "Design Documents": self._design_doc_summary(state),
+                    "Security Recommendations": state.get("security_recommendations", ""),
+                    "Test Cases": state.get("test_cases", ""),
+                    "QA Testing": state.get("qa_testing_comments", ""),
+                },
+                github_token=token,
+            )
+        )
+
+        if not result.get("ok"):
+            return new_state(
+                state,
+                deployment_status="failed",
+                deployment_feedback=f"GitHub publish failed: {result.get('error')}",
+                **{C.NEXT_NODE: C.DOWNLOAD_ARTIFACTS},
+            )
+        return new_state(
+            state,
+            deployment_status="success",
+            deployment_feedback=f"Published branch {result['branch']} and opened draft PR.",
+            github_pr_url=result.get("pr_url"),
+            **{C.NEXT_NODE: C.DOWNLOAD_ARTIFACTS},
+        )
+
+    def _simulate_deployment(self, state: SDLCState) -> SDLCState:
         logger.info("------- Generating Deployment Simulation -------")
         code_generated = state.get("code_generated", "")
         prompt = f"""
@@ -295,3 +385,36 @@ Provide results in the format:
             deployment_feedback=deployment_feedback,
             **{C.NEXT_NODE: C.DOWNLOAD_ARTIFACTS},
         )
+
+    @staticmethod
+    def _task_id_for(state: SDLCState) -> str:
+        # Nodes don't otherwise receive task_id; derive a branch-safe suffix
+        # from state so a repeat publish for the same run reuses one branch.
+        owner_sub = state.get("owner_sub", "user")
+        project = re.sub(r"[^a-zA-Z0-9]+", "-", state.get("project_name", "project")).strip("-").lower()
+        return f"{owner_sub}:sdlc-{project or 'project'}"
+
+    @staticmethod
+    def _design_doc_summary(state: SDLCState) -> str:
+        design_docs = state.get("design_documents")
+        if not design_docs:
+            return ""
+        functional = getattr(design_docs, "functional", "")
+        technical = getattr(design_docs, "technical", "")
+        return f"### Functional\n{functional}\n\n### Technical\n{technical}"
+
+    @staticmethod
+    def _split_code_files(code: str) -> dict[str, str]:
+        """Splits the "# FILE: <name>" delimited codegen output into a
+        {path: content} map; falls back to a single `main.py` if the model
+        didn't follow the format (e.g. `MockLLM`)."""
+        markers = list(re.finditer(r"^#\s*FILE:\s*(\S+)\s*$", code, flags=re.MULTILINE))
+        if not markers:
+            return {"main.py": code}
+
+        files: dict[str, str] = {}
+        for i, marker in enumerate(markers):
+            start = marker.end()
+            end = markers[i + 1].start() if i + 1 < len(markers) else len(code)
+            files[marker.group(1)] = code[start:end].strip("\n")
+        return files

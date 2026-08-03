@@ -38,6 +38,7 @@ class DesignDocument(BaseModel):
 # ---------------------------------------------------------------------------
 class SDLCState(TypedDict, total=False):
     next_node: str
+    owner_sub: str
     project_name: str
     requirements: list[str]
     user_stories: UserStoryList

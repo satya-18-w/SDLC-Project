@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 from src.sdlc.api.config import get_settings
-from src.sdlc.api.routers import auth, workflow
+from src.sdlc.api.routers import auth, integrations, workflow
 from src.sdlc.INFRA.db import init_db
 
 
@@ -52,6 +52,7 @@ def create_app() -> FastAPI:
         return {"status": "ok", "app": settings.app_name, "version": settings.version}
 
     app.include_router(auth.router)
+    app.include_router(integrations.router)
     app.include_router(workflow.router)
     return app
 

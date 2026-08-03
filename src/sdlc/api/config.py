@@ -40,6 +40,11 @@ class Settings:
     cookie_secure: bool = field(
         default_factory=lambda: os.getenv("COOKIE_SECURE", "false").lower() in {"1", "true", "yes"}
     )
+    github_client_id: str = field(default_factory=lambda: os.getenv("GITHUB_CLIENT_ID", ""))
+    github_client_secret: str = field(default_factory=lambda: os.getenv("GITHUB_CLIENT_SECRET", ""))
+    mock_github_mcp: bool = field(
+        default_factory=lambda: os.getenv("MOCK_GITHUB_MCP", "false").lower() in {"1", "true", "yes"}
+    )
 
 
 @lru_cache

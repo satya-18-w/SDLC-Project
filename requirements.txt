@@ -27,6 +27,7 @@ loguru>=0.7
 
 # MCP (Phase 2)
 mcp>=1.0
+cryptography>=42.0
 
 # Testing (Phase 1 scaffolding)
 pytest>=8.0
