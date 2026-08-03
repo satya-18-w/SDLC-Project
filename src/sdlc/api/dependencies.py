@@ -13,9 +13,13 @@ from src.sdlc.api.config import Settings, get_settings
 from src.sdlc.mcp.client import MCPClient, ToolCaller
 from src.sdlc.mcp.connection import resolve_github_token
 from src.sdlc.mcp.fake import FakeGitHubToolCaller
+from src.sdlc.sandbox.base import SandboxRunner
+from src.sdlc.sandbox.docker_sandbox import Sandbox
+from src.sdlc.sandbox.local_sandbox import LocalSubprocessSandbox
 
 _executor: Optional[GraphExecutor] = None
 _github_tool_caller: Optional[ToolCaller] = None
+_sandbox: Optional[SandboxRunner] = None
 
 
 def build_llm_from_settings(settings: Settings):
@@ -46,12 +50,29 @@ def get_github_tool_caller() -> ToolCaller:
     return _github_tool_caller
 
 
+def build_sandbox(settings: Settings) -> SandboxRunner:
+    if settings.mock_sandbox:
+        logger.warning("Using MOCK sandbox - code runs unsandboxed on the host, dev/demo only.")
+        return LocalSubprocessSandbox()
+    return Sandbox()
+
+
+def get_sandbox() -> SandboxRunner:
+    """Provide a process-wide singleton sandbox runner (real or mock per
+    `MOCK_SANDBOX`), shared between codegen's QA/security nodes."""
+    global _sandbox
+    if _sandbox is None:
+        _sandbox = build_sandbox(get_settings())
+    return _sandbox
+
+
 def build_executor(settings: Settings) -> GraphExecutor:
     llm = build_llm_from_settings(settings)
     builder = GraphBuilder(
         llm,
         github_tool_caller=get_github_tool_caller(),
         github_token_resolver=resolve_github_token,
+        sandbox=get_sandbox(),
     )
     graph = builder.setup_graph()
     return GraphExecutor(graph)

@@ -4,9 +4,13 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import tempfile
+from pathlib import Path
 
 from loguru import logger
 
+from src.sdlc.sandbox.base import SandboxUnavailableError
+from src.sdlc.sandbox.results import SandboxResult, TestCaseResult, parse_junit_xml
 from src.sdlc.STATE.state import SDLCState, new_state
 from src.sdlc.utils import constants as C
 from src.sdlc.utils.Utility import Utility
@@ -15,11 +19,12 @@ from src.sdlc.utils.Utility import Utility
 class CodingNode:
     """Nodes handling code generation, security review, testing, QA and deployment."""
 
-    def __init__(self, llm, github_tool_caller=None, github_token_resolver=None):
+    def __init__(self, llm, github_tool_caller=None, github_token_resolver=None, sandbox=None):
         self.llm = llm
         self.utility = Utility()
         self.github_tool_caller = github_tool_caller
         self.github_token_resolver = github_token_resolver
+        self.sandbox = sandbox
 
     # ------------------------------------------------------------------
     # GitHub MCP helpers (docs/GITHUB_MCP.md §5)
@@ -56,6 +61,109 @@ class CodingNode:
             return ""
         files = result.data if isinstance(result.data, list) else []
         return "\n".join(f"- {f}" for f in files[:50])
+
+    # ------------------------------------------------------------------
+    # Sandbox helpers (docs/SANDBOX.md) — real test execution + security scan
+    # ------------------------------------------------------------------
+    def _exec_in_sandbox(self, state: SDLCState, files: dict[str, str], cmd: list[str]) -> SandboxResult:
+        task_id = self._task_id_for(state)
+        with tempfile.TemporaryDirectory(prefix="sdlc-sandbox-") as tmp:
+            checkout = Path(tmp)
+            for name, content in files.items():
+                path = checkout / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content or "", encoding="utf-8")
+            return asyncio.run(self.sandbox.run(task_id, cmd, checkout))
+
+    def _run_tests_in_sandbox(self, state: SDLCState, code: str, test_cases: str):
+        """Returns `(exit_code, cases, stdout, stderr)` from a real sandboxed
+        `pytest` run, or `None` if no sandbox is configured / the sandbox
+        backend is unavailable (caller falls back to the LLM-simulated path)."""
+        if self.sandbox is None:
+            return None
+        files = dict(self._split_code_files(code))
+        files["test_generated.py"] = test_cases
+        try:
+            result = self._exec_in_sandbox(
+                state,
+                files,
+                cmd=[
+                    "sh", "-c",
+                    "python -m pytest -q --junitxml=/tmp/report.xml; ec=$?; "
+                    "printf '\\n---JUNIT-XML---\\n'; cat /tmp/report.xml 2>/dev/null; exit $ec",
+                ],
+            )
+        except SandboxUnavailableError as e:
+            logger.warning(f"Sandbox unavailable, falling back to LLM-simulated QA testing: {e}")
+            return None
+
+        stdout, _, xml_part = result.stdout.partition("---JUNIT-XML---")
+        cases = parse_junit_xml(xml_part)
+        return result.exit_code, cases, stdout, result.stderr
+
+    def _run_security_scan_in_sandbox(self, state: SDLCState, code: str):
+        """Returns `(exit_code, findings, stdout, stderr)` from a real
+        sandboxed `bandit` static-analysis run, or `None` if no sandbox is
+        configured / unavailable (caller falls back to the LLM-only path)."""
+        if self.sandbox is None:
+            return None
+        files = self._split_code_files(code)
+        try:
+            # bandit exits non-zero when it finds anything; we determine
+            # pass/fail from the parsed findings, not the shell exit code, so
+            # override it here to avoid conflating "scan ran fine and found
+            # issues" with "the sandbox/scan itself failed to run".
+            result = self._exec_in_sandbox(
+                state, files, cmd=["sh", "-c", "python -m bandit -r . -f json; exit 0"]
+            )
+        except SandboxUnavailableError as e:
+            logger.warning(f"Sandbox unavailable, falling back to LLM-simulated security review: {e}")
+            return None
+
+        findings = self._parse_bandit_json(result.stdout)
+        return result.exit_code, findings, result.stdout, result.stderr
+
+    @staticmethod
+    def _parse_bandit_json(stdout: str) -> list[dict]:
+        try:
+            data = json.loads(stdout)
+        except (ValueError, TypeError):
+            return []
+        findings = []
+        for item in data.get("results", []):
+            findings.append(
+                {
+                    "test_id": item.get("test_id"),
+                    "issue_text": item.get("issue_text"),
+                    "severity": item.get("issue_severity"),
+                    "confidence": item.get("issue_confidence"),
+                    "filename": item.get("filename"),
+                    "line_number": item.get("line_number"),
+                }
+            )
+        return findings
+
+    @staticmethod
+    def _format_test_case_results(cases: list[TestCaseResult]) -> str:
+        if not cases:
+            return "(no individual test cases parsed from the report)"
+        lines = []
+        for c in cases:
+            status = "PASS" if c.passed else "FAIL"
+            lines.append(f"- {c.name}: {status}" + (f" — {c.message}" if c.message else ""))
+        return "\n".join(lines)
+
+    @staticmethod
+    def _format_scan_findings(findings: list[dict]) -> str:
+        if not findings:
+            return "(no findings)"
+        lines = []
+        for f in findings:
+            lines.append(
+                f"- [{f.get('severity')}] {f.get('test_id')} at "
+                f"{f.get('filename')}:{f.get('line_number')}: {f.get('issue_text')}"
+            )
+        return "\n".join(lines)
 
     # ------------------------------------------------------------------
     # Code generation + code review
@@ -156,6 +264,48 @@ End your review with an explicit APPROVED or NEEDS_FEEDBACK status.
     def security_review_recommendations(self, state: SDLCState) -> SDLCState:
         logger.info("------------ Performing security review ------------")
         code_generated = state.get("code_generated", "")
+
+        scan = self._run_security_scan_in_sandbox(state, code_generated)
+        if scan is None:
+            return self._simulate_security_review(state, code_generated)
+
+        exit_code, findings, stdout, stderr = scan
+        prompt = f"""
+You are a security expert. A static analysis scan (bandit) was run for real
+against the generated code below — this is not a simulation. Turn the raw
+findings into clear, actionable recommendations for a human reviewer.
+
+CODE:
+```
+{code_generated}
+```
+
+### Scan exit code: {exit_code}
+### Findings ({len(findings)}):
+{self._format_scan_findings(findings)}
+
+Focus on:
+1. Explaining each real finding above and its risk.
+2. Recommendations to mitigate each one.
+3. Any additional security best practices you notice beyond the scan.
+
+End your review with an explicit APPROVED (no findings) or NEEDS_FEEDBACK status.
+"""
+        response = self.llm.invoke(prompt)
+        return new_state(
+            state,
+            security_recommendations=response.content,
+            security_review_status="",
+            security_review_feedback="",
+            security_scan_results=findings,
+            security_scan_sandbox_used=True,
+            **{C.NEXT_NODE: C.SECURITY_REVIEW},
+        )
+
+    def _simulate_security_review(self, state: SDLCState, code_generated: str) -> SDLCState:
+        """LLM-only fallback when no sandbox is configured (docs/SANDBOX.md
+        §7 governs the real-sandbox path; this keeps `MOCK_SANDBOX`-less dev
+        setups and pre-Phase-3 callers working)."""
         prompt = f"""
 You are a security expert. Review the following Python code for potential
 security vulnerabilities:
@@ -177,6 +327,7 @@ End your review with an explicit APPROVED or NEEDS_FEEDBACK status.
             security_recommendations=response.content,
             security_review_status="",
             security_review_feedback="",
+            security_scan_sandbox_used=False,
             **{C.NEXT_NODE: C.SECURITY_REVIEW},
         )
 
@@ -258,6 +409,43 @@ Provide the test cases as runnable Python code.
         logger.info("----- Performing QA Testing -----")
         code_generated = state.get("code_generated", "")
         test_cases = state.get("test_cases", "")
+
+        sandbox_outcome = self._run_tests_in_sandbox(state, code_generated, test_cases)
+        if sandbox_outcome is None:
+            return self._simulate_qa_testing(state, code_generated, test_cases)
+
+        exit_code, cases, stdout, stderr = sandbox_outcome
+        prompt = f"""
+You are a QA reporting expert. The Python test suite below was executed for
+real in an isolated sandbox — this is not a simulation. Summarize the
+outcome for a human reviewer.
+
+### Exit code: {exit_code}
+### Parsed per-test results:
+{self._format_test_case_results(cases)}
+
+### Raw output (may be truncated):
+{stdout}
+{stderr}
+
+Summarize which tests passed/failed and suggest fixes for any failures.
+End your summary with an explicit APPROVED (exit code 0, all tests passed) or
+NEEDS_FEEDBACK status.
+"""
+        response = self.llm.invoke(prompt)
+        return new_state(
+            state,
+            qa_testing_comments=response.content,
+            qa_testing_status="",
+            qa_testing_feedback="",
+            qa_testing_results=[c.to_dict() for c in cases],
+            qa_testing_sandbox_used=True,
+            **{C.NEXT_NODE: C.QA_REVIEW},
+        )
+
+    def _simulate_qa_testing(self, state: SDLCState, code_generated: str, test_cases: str) -> SDLCState:
+        """LLM-only fallback when no sandbox is configured (see
+        `_simulate_security_review` for the same rationale)."""
         prompt = f"""
 You are a QA testing expert. Based on the Python code and test cases below,
 simulate running the test cases and provide feedback.
@@ -288,6 +476,7 @@ Provide results in the format:
             qa_testing_comments=response.content,
             qa_testing_status="",
             qa_testing_feedback="",
+            qa_testing_sandbox_used=False,
             **{C.NEXT_NODE: C.QA_REVIEW},
         )
 

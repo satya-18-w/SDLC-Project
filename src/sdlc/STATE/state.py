@@ -62,6 +62,8 @@ class SDLCState(TypedDict, total=False):
     security_review_feedback: str
     security_review_revision_count: int
     security_review_guardrail_exhausted: bool
+    security_scan_results: list[dict]
+    security_scan_sandbox_used: bool
     test_cases: str
     test_cases_review_status: str
     test_cases_review_feedback: str
@@ -72,6 +74,8 @@ class SDLCState(TypedDict, total=False):
     qa_testing_feedback: str
     qa_testing_revision_count: int
     qa_testing_guardrail_exhausted: bool
+    qa_testing_results: list[dict]
+    qa_testing_sandbox_used: bool
     deployment_status: str
     deployment_feedback: str
     artifacts: dict[str, Optional[str]]

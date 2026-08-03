@@ -45,6 +45,9 @@ class Settings:
     mock_github_mcp: bool = field(
         default_factory=lambda: os.getenv("MOCK_GITHUB_MCP", "false").lower() in {"1", "true", "yes"}
     )
+    mock_sandbox: bool = field(
+        default_factory=lambda: os.getenv("MOCK_SANDBOX", "false").lower() in {"1", "true", "yes"}
+    )
 
 
 @lru_cache

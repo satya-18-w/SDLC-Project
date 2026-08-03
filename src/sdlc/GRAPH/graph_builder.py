@@ -26,10 +26,11 @@ class GraphBuilder:
         C.QA_REVIEW,
     ]
 
-    def __init__(self, llm, github_tool_caller=None, github_token_resolver=None) -> None:
+    def __init__(self, llm, github_tool_caller=None, github_token_resolver=None, sandbox=None) -> None:
         self.llm = llm
         self.github_tool_caller = github_tool_caller
         self.github_token_resolver = github_token_resolver
+        self.sandbox = sandbox
         self.memory = MemorySaver()
         self.builder = StateGraph(SDLCState)
 
@@ -41,6 +42,7 @@ class GraphBuilder:
             self.llm,
             github_tool_caller=self.github_tool_caller,
             github_token_resolver=self.github_token_resolver,
+            sandbox=self.sandbox,
         )
         md_node = MarkdownArtifactsNode()
 
