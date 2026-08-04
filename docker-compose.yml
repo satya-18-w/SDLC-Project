@@ -1,0 +1,76 @@
+# One-click local stack: FastAPI backend + Redis (docs/MEMORY.md §2). The
+# app's `upstash-redis` client speaks Upstash's HTTP REST protocol, not the
+# plain Redis TCP protocol - a bare `redis` container alone won't work. The
+# `serverless-redis-http` (SRH) service is Upstash's own local-dev proxy: it
+# terminates the REST API and forwards to the real Redis instance, so
+# REDIS_URL/REDIS_TOKEN behave exactly like a real Upstash database.
+#
+# Usage:
+#   docker compose up -d --build
+#   # backend: http://localhost:8000  (uses your .env - see .env.example)
+#
+# The backend service overrides REDIS_URL from .env: inside this compose
+# network it must address the proxy by service name (serverless-redis-http)
+# over its container-internal port 80, not localhost:8079 (that mapping only
+# means something to processes running on the host). If Redis is unreachable
+# for any reason, the app falls back to an in-memory StateStore automatically
+# (src/sdlc/cache/redis_cache.py) - fine for a single dev process, but state
+# won't survive a container restart.
+#
+# The frontend isn't included here - run it separately with `npm run dev` in
+# web/ (or add a service here yourself if you want it containerized too).
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      serverless-redis-http:
+        condition: service_started
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: http://serverless-redis-http:80
+      DATABASE_URL: sqlite:///artifacts/sdlc.db
+    volumes:
+      - backend-artifacts:/app/artifacts
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  serverless-redis-http:
+    image: hiett/serverless-redis-http:latest
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "8079:80"
+    environment:
+      SRH_MODE: env
+      SRH_TOKEN: dev-local-redis-token
+      SRH_CONNECTION_STRING: "redis://redis:6379"
+
+volumes:
+  redis-data:
+  backend-artifacts:

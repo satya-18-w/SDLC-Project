@@ -1,0 +1,25 @@
+# Keeps the build context small - the backend Dockerfile only needs
+# src/, requirements.txt, and setup.py; everything else here is either huge
+# (node_modules), irrelevant to the backend image, or should never be baked
+# into an image layer (.env, the sqlite db).
+.git/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+web/
+docker/
+.github/
+
+.env
+.env.*
+!.env.example
+*.db
+artifacts/
+workflow_graph.png
+
+.idea/
+.vscode/
+.DS_Store

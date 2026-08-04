@@ -77,6 +77,13 @@ class _RedisStore(StateStore):
 
     def __init__(self, url: str, token: str) -> None:
         self._client = Redis(url=url, token=token)
+        # `Redis(...)` only builds a lazy client - it never actually talks to
+        # the server, so an unreachable Redis wouldn't surface until some
+        # later, unguarded `.save()`/`.load()` call (a 500, not a graceful
+        # fallback). Probe eagerly so `_build_store()`'s except-and-fall-back-
+        # to-memory below actually catches "unreachable", not just "malformed
+        # config" - matching what this module's docstring already promises.
+        self._client.ping()
 
     def save(self, task_id: str, state: SDLCState) -> None:
         payload = json.dumps(state_to_dict(state), cls=_SafeEncoder)

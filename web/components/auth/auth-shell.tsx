@@ -8,7 +8,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
-import { ArrowRight, GitBranch, Sparkles } from "lucide-react";
+import { ArrowRight, Sparkles } from "lucide-react";
 import { Logo, Wordmark } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,6 +16,33 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { useSession, demoSignIn } from "@/providers/session-provider";
+import { isBackendConnected } from "@/services/api";
+import { startGoogleLogin } from "@/services/auth";
+
+/** Google's "G" mark - not in lucide-react (brand icons were dropped from
+ * the icon set), so it's inlined here per Google's sign-in button guidelines. */
+function GoogleIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.52 12.27c0-.85-.08-1.67-.22-2.45H12v4.64h6.47a5.54 5.54 0 0 1-2.4 3.63v3h3.87c2.27-2.09 3.58-5.17 3.58-8.82Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.96-1.07 7.94-2.91l-3.87-3c-1.08.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.28v3.09A12 12 0 0 0 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.28A7.2 7.2 0 0 1 4.89 12c0-.79.14-1.56.38-2.28V6.63H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.37l3.99-3.09Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.77c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.63l3.99 3.09C6.22 6.87 8.87 4.77 12 4.77Z"
+      />
+    </svg>
+  );
+}
 
 const loginSchema = z.object({
   email: z.string().email("Enter a valid email address"),
@@ -58,6 +85,14 @@ function AuthShell({
     signIn(user);
     toast.success(`Welcome, ${user.name.split(" ")[0]}`);
     router.push("/dashboard");
+  };
+
+  const handleGoogleSignIn = () => {
+    if (!startGoogleLogin()) {
+      toast.error("No backend configured - set NEXT_PUBLIC_API_URL to enable real sign-in");
+    }
+    // On success this navigates away to Google, so there's nothing further
+    // to do here; the callback redirect lands on /dashboard already signed in.
   };
 
   return (
@@ -119,15 +154,24 @@ function AuthShell({
           </Link>
           <h2 className="text-2xl font-semibold tracking-tight text-foreground">{title}</h2>
           <p className="mt-1.5 text-sm text-muted-foreground">{subtitle}</p>
-          {children({ authenticate, loading })}
-          <div className="my-6 flex items-center gap-3">
-            <Separator className="flex-1" />
-            <span className="text-xs text-muted-foreground">or continue with</span>
-            <Separator className="flex-1" />
-          </div>
-          <Button variant="outline" className="w-full" disabled>
-            <GitBranch className="size-4" /> GitHub
+          <Button
+            type="button"
+            variant="outline"
+            className="mt-8 w-full"
+            onClick={handleGoogleSignIn}
+          >
+            <GoogleIcon className="size-4" /> Continue with Google
           </Button>
+          {!isBackendConnected && (
+            <>
+              <div className="my-6 flex items-center gap-3">
+                <Separator className="flex-1" />
+                <span className="text-xs text-muted-foreground">or use demo credentials</span>
+                <Separator className="flex-1" />
+              </div>
+              {children({ authenticate, loading })}
+            </>
+          )}
         </motion.div>
       </div>
     </div>

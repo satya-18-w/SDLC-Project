@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import type { UserProfile } from "@/types/workflow";
+import { isBackendConnected } from "@/services/api";
+import { fetchMe, logoutBackend } from "@/services/auth";
 
 interface SessionState {
   user: UserProfile | null;
@@ -26,36 +28,55 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = React.useState<UserProfile | null>(null);
   const [loading, setLoading] = React.useState(true);
 
-  // One-time hydration from localStorage, which isn't available during SSR -
-  // this has to be an effect (can't be a lazy useState initializer without a
-  // server/client markup mismatch on first paint).
-  /* eslint-disable react-hooks/set-state-in-effect */
+  // Boot-time session check. Real mode: the session lives in an httpOnly
+  // cookie the backend owns, not localStorage - ask it directly (this is
+  // also how a fresh /dashboard load right after the Google OAuth redirect
+  // picks up the just-created session). Demo mode (no backend configured):
+  // fall back to the local mock session, same as before.
   React.useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) setUser(JSON.parse(raw) as UserProfile);
-    } catch {
-      /* ignore */
-    }
-    setLoading(false);
+    let cancelled = false;
+    (async () => {
+      if (isBackendConnected) {
+        const me = await fetchMe();
+        if (!cancelled) setUser(me);
+      } else {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) setUser(JSON.parse(raw) as UserProfile);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (!cancelled) setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   const signIn = React.useCallback((u: UserProfile) => {
     setUser(u);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
-    } catch {
-      /* ignore */
+    // Real mode has nothing to persist client-side - the cookie is already
+    // set by the backend by the time this fires.
+    if (!isBackendConnected) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(u));
+      } catch {
+        /* ignore */
+      }
     }
   }, []);
 
   const signOut = React.useCallback(() => {
     setUser(null);
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      /* ignore */
+    if (isBackendConnected) {
+      void logoutBackend();
+    } else {
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        /* ignore */
+      }
     }
   }, []);
 

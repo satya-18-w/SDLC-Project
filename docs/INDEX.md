@@ -14,3 +14,4 @@ Reference the Phase-0 baseline in [`AUDIT_REPORT.md`](../AUDIT_REPORT.md).
 | [`MEMORY.md`](MEMORY.md) | Short-term + long-term memory (Redis / Postgres+pgvector) |
 | [`API.md`](API.md) | Authenticated endpoint contract + SSE streaming events |
 | [`SECURITY.md`](SECURITY.md) | Secrets, isolation, rate limits, encryption, audit log |
+| [`BLUEPRINT_V3.md`](BLUEPRINT_V3.md) | **Planning only, not started.** Next-round pillars: connector/MCP expansion (Slack, Linear/Jira, DB introspection, real deploy targets), collaboration, CLI/public API, enterprise/analytics. Phases 1-6 above are all complete. |
