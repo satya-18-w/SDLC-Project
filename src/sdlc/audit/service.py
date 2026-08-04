@@ -79,3 +79,17 @@ def list_audit_events(db: Session, *, owner_sub: str, limit: int = 100) -> list[
         }
         for row in rows
     ]
+
+
+def audit_event_counts(db: Session, *, owner_sub: str) -> dict[str, int]:
+    """Event-type totals for the current user - the "activity at a glance"
+    part of the Observability panel (docs/BLUEPRINT_V3.md §7.1)."""
+    from sqlalchemy import func
+
+    rows = (
+        db.query(AuditLog.event_type, func.count(AuditLog.id))
+        .filter(AuditLog.owner_sub == owner_sub)
+        .group_by(AuditLog.event_type)
+        .all()
+    )
+    return {event_type: count for event_type, count in rows}
