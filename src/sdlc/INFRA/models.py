@@ -113,6 +113,24 @@ class MemoryFact(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+class McpConnection(Base):
+    """A user-configured connection to a `user_configurable=True` server in
+    `mcp/registry.py` (docs/BLUEPRINT_V3.md §7.2) — e.g. Slack, Postgres,
+    Filesystem. `credentials` is a Fernet-encrypted JSON blob of
+    `{credential_field_key: value}`, decrypted only just-in-time by
+    `mcp/connections.py` for a single tool call, mirroring how
+    `OAuthAccount.access_token` is handled."""
+
+    __tablename__ = "mcp_connections"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    server_type: Mapped[str] = mapped_column(String(32), index=True)  # registry key, e.g. "slack"
+    name: Mapped[str] = mapped_column(String(255))
+    credentials: Mapped[str] = mapped_column(Text)  # encrypted JSON
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class AuditLog(Base):
     """Append-only trail of security-relevant events (docs/SECURITY.md §8):
     review decisions, GitHub publishes, artifact downloads, and auth events.

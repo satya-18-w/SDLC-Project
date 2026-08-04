@@ -22,7 +22,13 @@ class FakeGitHubToolCaller:
         self._pr_counter = 0
 
     async def call_tool(
-        self, server: str, tool: str, args: dict, *, env_overrides: dict[str, str] | None = None
+        self,
+        server: str,
+        tool: str,
+        args: dict,
+        *,
+        env_overrides: dict[str, str] | None = None,
+        extra_args: list[str] | None = None,
     ) -> ToolResult:
         with _tracer.start_as_current_span(
             "mcp.call_tool", attributes={"mcp.server": server, "mcp.tool": tool, "mcp.transport": "fake"}
