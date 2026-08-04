@@ -13,7 +13,16 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from src.sdlc.api.config import get_settings
 from src.sdlc.api.rate_limit import limiter
-from src.sdlc.api.routers import audit, auth, integrations, mcp_connections, observability, usage, workflow
+from src.sdlc.api.routers import (
+    audit,
+    auth,
+    docker_publish,
+    integrations,
+    mcp_connections,
+    observability,
+    usage,
+    workflow,
+)
 from src.sdlc.INFRA.db import init_db
 from src.sdlc.observability.tracing import setup_tracing
 
@@ -68,6 +77,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(integrations.router)
     app.include_router(mcp_connections.router)
+    app.include_router(docker_publish.router)
     app.include_router(workflow.router)
     app.include_router(audit.router)
     app.include_router(usage.router)

@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/status-badge";
 import { WorkflowTimeline } from "@/components/workflow/workflow-timeline";
 import { ReviewCard } from "@/components/workflow/review-card";
+import { DockerPublishButton } from "@/components/workflow/docker-publish-button";
 import { Markdown } from "@/components/markdown/markdown";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
@@ -248,6 +249,7 @@ export function WorkflowView({ taskId }: { taskId: string }) {
                   </a>
                 </Button>
               )}
+              <DockerPublishButton taskId={taskId} />
             </div>
           </motion.div>
         )}

@@ -10,6 +10,7 @@ import { getObservabilitySummary } from "@/services/observability";
 const EVENT_LABELS: Record<string, string> = {
   review_decision: "Review decisions",
   github_publish: "GitHub publishes",
+  docker_publish: "Docker publishes",
   artifact_download: "Artifact downloads",
   login: "Logins",
   logout: "Logouts",

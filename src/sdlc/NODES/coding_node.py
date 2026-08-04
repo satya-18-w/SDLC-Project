@@ -15,6 +15,7 @@ from src.sdlc.sandbox.base import SandboxUnavailableError
 from src.sdlc.sandbox.results import SandboxResult, TestCaseResult, parse_junit_xml
 from src.sdlc.STATE.state import SDLCState, new_state
 from src.sdlc.utils import constants as C
+from src.sdlc.utils.code_files import split_code_files
 from src.sdlc.utils.Utility import Utility
 
 _tracer = get_tracer()
@@ -118,7 +119,7 @@ class CodingNode:
         backend is unavailable (caller falls back to the LLM-simulated path)."""
         if self.sandbox is None:
             return None
-        files = dict(self._split_code_files(code))
+        files = dict(split_code_files(code))
         files["test_generated.py"] = test_cases
         try:
             result = self._exec_in_sandbox(
@@ -144,7 +145,7 @@ class CodingNode:
         configured / unavailable (caller falls back to the LLM-only path)."""
         if self.sandbox is None:
             return None
-        files = self._split_code_files(code)
+        files = split_code_files(code)
         try:
             # bandit exits non-zero when it finds anything; we determine
             # pass/fail from the parsed findings, not the shell exit code, so
@@ -584,7 +585,7 @@ Provide results in the format:
                 task_id=self._task_id_for(state),
                 project_name=state.get("project_name", "Project"),
                 repo=repo,
-                files=self._split_code_files(state.get("code_generated", "")),
+                files=split_code_files(state.get("code_generated", "")),
                 summary_sections={
                     "User Stories": self.utility.format_user_stories(state.get("user_stories")),
                     "Design Documents": self._design_doc_summary(state),
@@ -670,16 +671,4 @@ Provide results in the format:
 
     @staticmethod
     def _split_code_files(code: str) -> dict[str, str]:
-        """Splits the "# FILE: <name>" delimited codegen output into a
-        {path: content} map; falls back to a single `main.py` if the model
-        didn't follow the format (e.g. `MockLLM`)."""
-        markers = list(re.finditer(r"^#\s*FILE:\s*(\S+)\s*$", code, flags=re.MULTILINE))
-        if not markers:
-            return {"main.py": code}
-
-        files: dict[str, str] = {}
-        for i, marker in enumerate(markers):
-            start = marker.end()
-            end = markers[i + 1].start() if i + 1 < len(markers) else len(code)
-            files[marker.group(1)] = code[start:end].strip("\n")
-        return files
+        return split_code_files(code)

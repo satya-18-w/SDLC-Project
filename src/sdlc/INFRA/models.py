@@ -131,6 +131,24 @@ class McpConnection(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+class DockerRegistryConnection(Base):
+    """A user's credentials for a container registry (docs/BLUEPRINT_V3.md
+    §7.3) — Docker Hub or GHCR. One connection per `(owner, registry)`:
+    reconnecting the same registry replaces the stored credentials rather
+    than creating a duplicate row. `token` is Fernet-encrypted, same pattern
+    as `OAuthAccount.access_token` and `McpConnection.credentials`."""
+
+    __tablename__ = "docker_registry_connections"
+    __table_args__ = (UniqueConstraint("owner_id", "registry", name="uq_owner_registry"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    registry: Mapped[str] = mapped_column(String(16))  # "dockerhub" | "ghcr"
+    username: Mapped[str] = mapped_column(String(255))
+    token: Mapped[str] = mapped_column(Text)  # encrypted
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class AuditLog(Base):
     """Append-only trail of security-relevant events (docs/SECURITY.md §8):
     review decisions, GitHub publishes, artifact downloads, and auth events.
