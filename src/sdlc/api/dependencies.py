@@ -24,6 +24,7 @@ _executor: Optional[GraphExecutor] = None
 _github_tool_caller: Optional[ToolCaller] = None
 _sandbox: Optional[SandboxRunner] = None
 _memory_service: Optional[MemoryService] = None
+_mcp_client: Optional[MCPClient] = None
 
 
 def build_llm_from_settings(settings: Settings):
@@ -54,6 +55,18 @@ def get_github_tool_caller() -> ToolCaller:
     if _github_tool_caller is None:
         _github_tool_caller = build_github_tool_caller(get_settings())
     return _github_tool_caller
+
+
+def get_mcp_client() -> MCPClient:
+    """Provide a process-wide singleton real MCP client for the generic
+    connector framework (docs/BLUEPRINT_V3.md §7.2) — Slack/Postgres/
+    Filesystem etc. Unlike `get_github_tool_caller`, this has no fake/mock
+    variant: there's no dedicated demo flow for user-configured servers, so
+    a `test`/`call` against one always spawns the real `npx` subprocess."""
+    global _mcp_client
+    if _mcp_client is None:
+        _mcp_client = MCPClient()
+    return _mcp_client
 
 
 def build_sandbox(settings: Settings) -> SandboxRunner:

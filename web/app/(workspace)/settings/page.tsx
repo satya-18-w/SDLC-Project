@@ -18,6 +18,7 @@ import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { GithubPanel } from "@/components/integrations/github-panel";
+import { McpServersPanel } from "@/components/integrations/mcp-servers-panel";
 import { ObservabilityPanel } from "@/components/integrations/observability-panel";
 import { useSession } from "@/providers/session-provider";
 
@@ -207,12 +208,12 @@ function IntegrationsTab() {
   const integrations = [
     { name: "Docker", desc: "Execute and package generated applications", available: true },
     { name: "Kubernetes", desc: "Deploy workflows to a cluster", available: true },
-    { name: "MCP Servers", desc: "Model Context Protocol tool servers", available: false },
   ];
   return (
     <div className="space-y-2">
       <GithubPanel />
       <ObservabilityPanel />
+      <McpServersPanel />
       {integrations.map((i) => (
         <div key={i.name} className="flex items-center justify-between rounded-xl border bg-card p-4">
           <div className="flex items-center gap-3">

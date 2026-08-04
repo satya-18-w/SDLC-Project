@@ -25,7 +25,13 @@ class ToolCaller(Protocol):
     in tests both satisfy it, so agent code never imports a transport."""
 
     async def call_tool(
-        self, server: str, tool: str, args: dict, *, env_overrides: dict[str, str] | None = None
+        self,
+        server: str,
+        tool: str,
+        args: dict,
+        *,
+        env_overrides: dict[str, str] | None = None,
+        extra_args: list[str] | None = None,
     ) -> ToolResult: ...
 
 
@@ -35,14 +41,22 @@ class MCPClient:
 
     Per-call `env_overrides` carries the caller's own token (e.g. a decrypted
     per-user GitHub access token) into the subprocess environment without the
-    client ever holding it beyond that single call.
+    client ever holding it beyond that single call. `extra_args` does the
+    same for servers whose registry entry declares `credential_delivery="arg"`
+    (e.g. Postgres, which takes its connection string as argv, not env).
     """
 
     def __init__(self, registry: dict[str, ServerConfig] | None = None) -> None:
         self.registry = registry if registry is not None else REGISTRY
 
     async def call_tool(
-        self, server: str, tool: str, args: dict, *, env_overrides: dict[str, str] | None = None
+        self,
+        server: str,
+        tool: str,
+        args: dict,
+        *,
+        env_overrides: dict[str, str] | None = None,
+        extra_args: list[str] | None = None,
     ) -> ToolResult:
         with _tracer.start_as_current_span(
             "mcp.call_tool", attributes={"mcp.server": server, "mcp.tool": tool}
@@ -58,7 +72,11 @@ class MCPClient:
                 from mcp.client.stdio import stdio_client
 
                 env = {**os.environ, **(env_overrides or {})}
-                params = StdioServerParameters(command=config.command, args=list(config.args), env=env)
+                params = StdioServerParameters(
+                    command=config.command,
+                    args=[*config.args, *(extra_args or [])],
+                    env=env,
+                )
                 async with stdio_client(params) as (read, write):
                     async with ClientSession(read, write) as session:
                         await session.initialize()
