@@ -10,6 +10,7 @@ from src.sdlc.GRAPH.graph_executor import GraphExecutor
 from src.sdlc.LLMS.llm_factory import build_llm
 from src.sdlc.LLMS.mock_llm import MockLLM
 from src.sdlc.api.config import Settings, get_settings
+from src.sdlc.docker_publish.service import DockerPublisher
 from src.sdlc.mcp.client import MCPClient, ToolCaller
 from src.sdlc.mcp.connection import resolve_github_token
 from src.sdlc.mcp.fake import FakeGitHubToolCaller
@@ -25,6 +26,7 @@ _github_tool_caller: Optional[ToolCaller] = None
 _sandbox: Optional[SandboxRunner] = None
 _memory_service: Optional[MemoryService] = None
 _mcp_client: Optional[MCPClient] = None
+_docker_publisher: Optional[DockerPublisher] = None
 
 
 def build_llm_from_settings(settings: Settings):
@@ -67,6 +69,16 @@ def get_mcp_client() -> MCPClient:
     if _mcp_client is None:
         _mcp_client = MCPClient()
     return _mcp_client
+
+
+def get_docker_publisher() -> DockerPublisher:
+    """Provide a process-wide singleton Docker publisher (docs/BLUEPRINT_V3.md
+    §7.3) — same lazy-client-singleton shape as `get_sandbox`, but for
+    building/pushing a real deploy image rather than sandboxed execution."""
+    global _docker_publisher
+    if _docker_publisher is None:
+        _docker_publisher = DockerPublisher()
+    return _docker_publisher
 
 
 def build_sandbox(settings: Settings) -> SandboxRunner:
