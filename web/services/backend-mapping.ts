@@ -61,6 +61,7 @@ export interface BackendSdlcResponse {
 }
 
 const GATE_TO_REVIEW: Partial<Record<string, ReviewType>> = {
+  get_user_requirements: "requirements",
   review_user_stories: "user_stories",
   review_design_documents: "design",
   code_review: "code",
@@ -153,6 +154,27 @@ function buildReviews(state: BackendSdlcState, awaitingNode?: string): Review[] 
       feedback: (state as Record<string, string>)[feedbackKey] || undefined,
     });
   };
+
+  // The requirements gate doesn't have a `*_review_status`/`*_feedback` pair
+  // on the backend state the way every other gate does - it's submitted via
+  // a dedicated `POST /requirements`, not `POST /review` - so it can't go
+  // through the generic `push()` helper above, which assumes that shape.
+  // Handled directly instead.
+  const requirementsAwaiting = awaitingNode === "get_user_requirements";
+  if (requirementsAwaiting || (state.requirements?.length ?? 0) > 0) {
+    reviews.push({
+      type: "requirements",
+      title: "Requirements Generated",
+      agent: "Planner",
+      summary: "Review the captured requirements and approve to continue, or edit them to iterate.",
+      content:
+        (state.requirements ?? []).map((r) => `- ${r}`).join("\n") ||
+        "# Requirements\n\n> None captured yet.",
+      awaiting: requirementsAwaiting,
+      decision: requirementsAwaiting ? undefined : "approved",
+      feedback: undefined,
+    });
+  }
 
   const storyContent = state.user_stories
     ? JSON.stringify(state.user_stories, null, 2)

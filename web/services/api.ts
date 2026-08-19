@@ -1,5 +1,6 @@
 import type {
   ArtifactEntry,
+  GeneratedFile,
   ProjectSummary,
   SessionSummary,
   StartWorkflowInput,
@@ -31,6 +32,8 @@ export interface ApiClient {
   listSessions(): Promise<SessionSummary[]>;
   listArtifacts(): Promise<ArtifactEntry[]>;
   artifactDownloadUrl(taskId: string, artifact: string): string | null;
+  listCodeFiles(taskId: string): Promise<GeneratedFile[]>;
+  saveCodeFile(taskId: string, filename: string, content: string): Promise<GeneratedFile[]>;
 }
 
 /** Throws with a useful message for non-2xx backend responses. */
@@ -154,6 +157,23 @@ class HttpApiClient implements ApiClient {
   artifactDownloadUrl(taskId: string, artifact: string): string | null {
     return `${this.baseUrl}/api/v1/workflow/${taskId}/artifacts/${encodeURIComponent(artifact)}`;
   }
+
+  listCodeFiles(taskId: string) {
+    return this.request<{ files: GeneratedFile[] }>(`/api/v1/workflow/${taskId}/files`).then(
+      (r) => r.files,
+    );
+  }
+
+  saveCodeFile(taskId: string, filename: string, content: string) {
+    // Encode each path segment separately - a single encodeURIComponent
+    // over the whole string would turn "/" into "%2F" and break the
+    // backend's {filename:path} route match for nested names.
+    const encodedPath = filename.split("/").map(encodeURIComponent).join("/");
+    return this.request<{ files: GeneratedFile[] }>(
+      `/api/v1/workflow/${taskId}/files/${encodedPath}`,
+      { method: "POST", body: JSON.stringify({ content }) },
+    ).then((r) => r.files);
+  }
 }
 
 const engine = new MockWorkflowEngine(typeof window !== "undefined");
@@ -169,6 +189,8 @@ const mockClient: ApiClient = {
   listSessions: async () => engine.listSessions(),
   listArtifacts: async () => engine.listArtifacts(),
   artifactDownloadUrl: () => null,
+  listCodeFiles: (id) => engine.listCodeFiles(id),
+  saveCodeFile: (id, filename, content) => engine.saveCodeFile(id, filename, content),
 };
 
 function createClient(): ApiClient {

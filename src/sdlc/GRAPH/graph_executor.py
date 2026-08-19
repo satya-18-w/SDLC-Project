@@ -15,6 +15,7 @@ from src.sdlc.cache.redis_cache import (
 from src.sdlc.observability.tracing import get_tracer
 from src.sdlc.STATE.state import SDLCState
 from src.sdlc.utils import constants as C
+from src.sdlc.utils.code_files import join_code_files, split_code_files
 
 _tracer = get_tracer()
 
@@ -202,6 +203,46 @@ class GraphExecutor:
         if state is None:
             raise ValueError(f"Unknown task_id: {task_id}")
         return {"task_id": task_id, "state": self._serialize(state)}
+
+    def save_code_file(self, task_id: str, filename: str, content: str, *, owner_sub: str) -> list[dict]:
+        """Persists an edit to one file inside `state["code_generated"]`
+        directly to the state store (docs: generated-files browser).
+
+        Deliberately does NOT call `update_state`/`graph.stream()` (no
+        `_update_and_resume`) - editing a generated file is not a review
+        decision and must not advance the graph or touch the LangGraph
+        checkpoint; the workflow stays parked exactly where it is. Mirrors
+        `_persist`'s low-level `save_state_to_store` call, but against the
+        already-persisted snapshot (`get_state_from_store`, the same source
+        `get_updated_state` reads from) rather than the live checkpoint.
+        """
+        self._check_owner(task_id, owner_sub)
+        state = get_state_from_store(task_id)
+        if state is None:
+            raise ValueError(f"Unknown task_id: {task_id}")
+
+        code = state.get("code_generated") or ""
+        files = split_code_files(code) if code else {}
+        if filename not in files:
+            raise KeyError(filename)  # editing only - no create-via-save in scope
+
+        files[filename] = content
+        state["code_generated"] = join_code_files(files)
+        save_state_to_store(task_id, state)
+
+        record_audit_event(
+            owner_sub=owner_sub,
+            event_type="code_file_edit",
+            task_id=task_id,
+            detail={"filename": filename, "bytes": len(content)},
+        )
+        # Re-split the just-joined blob rather than returning `files` as-is,
+        # so this response always matches exactly what a subsequent GET
+        # /files would show (join_code_files/split_code_files normalize
+        # leading/trailing blank lines - returning the pre-join dict here
+        # would otherwise echo back un-normalized content just once).
+        saved = split_code_files(state["code_generated"])
+        return [{"name": n, "content": c} for n, c in saved.items()]
 
     def resume(self, task_id: str, *, owner_sub: str) -> dict:
         """Re-attach to a task's checkpoint (e.g. after a client reload or a

@@ -34,7 +34,7 @@ export function ObservabilityPanel() {
       : "Traces, metrics and logs for agent runs";
 
   return (
-    <div className="rounded-xl border bg-card p-4">
+    <div className="rounded-xl border bg-card p-4" data-testid="observability-panel">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="flex size-9 items-center justify-center rounded-lg bg-accent/70">

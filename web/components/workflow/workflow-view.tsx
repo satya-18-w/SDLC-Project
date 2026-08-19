@@ -31,6 +31,20 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+/**
+ * The requirements gate renders its bullets as markdown (`- one` per line),
+ * so an edit comes back from ReviewCard as markdown text - turn it back into
+ * the `string[]` that `POST /workflow/{id}/requirements` expects. Heading and
+ * blockquote lines come from the "None captured yet." placeholder body and
+ * are not requirements.
+ */
+function parseRequirements(content: string): string[] {
+  return content
+    .split("\n")
+    .map((line) => line.replace(/^\s*[-*]\s+/, "").trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#") && !line.startsWith(">"));
+}
+
 export function WorkflowView({ taskId }: { taskId: string }) {
   const router = useRouter();
   const {
@@ -170,7 +184,16 @@ export function WorkflowView({ taskId }: { taskId: string }) {
               requirements={snapshot.requirements}
               onApprove={(content) => {
                 if (awaiting.type === "requirements") {
-                  submitRequirements.mutate(snapshot.requirements, {
+                  // `content` is only set when the user edited the bullets;
+                  // otherwise approve exactly what the backend already holds.
+                  const requirements = content
+                    ? parseRequirements(content)
+                    : snapshot.requirements;
+                  if (requirements.length === 0) {
+                    toast.error("Add at least one requirement before approving");
+                    return;
+                  }
+                  submitRequirements.mutate(requirements, {
                     onSuccess: () => toast.success("Requirements approved — generating user stories"),
                     onError: () => toast.error("Failed to submit requirements"),
                   });
@@ -186,7 +209,17 @@ export function WorkflowView({ taskId }: { taskId: string }) {
               }}
               onFeedback={(feedback, content) => {
                 if (awaiting.type === "requirements") {
-                  submitRequirements.mutate(snapshot.requirements, {
+                  // The requirements gate has no `*_feedback` field backend-side
+                  // (see backend-mapping.ts) - iterating means resubmitting the
+                  // edited bullets, so an edit here must not be discarded either.
+                  const requirements = content
+                    ? parseRequirements(content)
+                    : snapshot.requirements;
+                  if (requirements.length === 0) {
+                    toast.error("Add at least one requirement before continuing");
+                    return;
+                  }
+                  submitRequirements.mutate(requirements, {
                     onSuccess: () =>
                       toast.success("Feedback noted — revising requirements"),
                   });

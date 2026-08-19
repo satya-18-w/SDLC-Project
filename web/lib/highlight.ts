@@ -67,6 +67,15 @@ export function highlightCode(code: string, language?: string): string {
   }
 }
 
+/** Guesses a `highlightCode` language string from a file's name/extension -
+ * `ALIASES` above already resolves things like "py" -> "python". */
+export function languageFromFilename(filename: string): string | undefined {
+  const base = filename.split("/").pop() ?? filename;
+  if (/^dockerfile$/i.test(base)) return "dockerfile";
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(dot + 1).toLowerCase() : undefined;
+}
+
 function escapeHtml(input: string): string {
   return input
     .replace(/&/g, "&amp;")

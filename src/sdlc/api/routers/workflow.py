@@ -11,13 +11,14 @@ from sqlalchemy.orm import Session
 from src.sdlc.api.rate_limit import limiter
 from src.sdlc.AUTH.deps import require_user
 from src.sdlc.audit.service import write_audit_event
-from src.sdlc.FORMAT.sdlc_response import SDLCResponse
-from src.sdlc.FORMAT.sdlc_request import RequirementInput, ReviewInput, SDLCRequest
+from src.sdlc.FORMAT.sdlc_response import CodeFilesResponse, SDLCResponse
+from src.sdlc.FORMAT.sdlc_request import FileSaveInput, RequirementInput, ReviewInput, SDLCRequest
 from src.sdlc.GRAPH.graph_builder import GraphBuilder
 from src.sdlc.GRAPH.graph_executor import GraphExecutor
 from src.sdlc.api.dependencies import get_executor
 from src.sdlc.INFRA.db import get_db
 from src.sdlc.INFRA.models import User
+from src.sdlc.utils.code_files import split_code_files
 from src.sdlc.utils import constants as C
 
 router = APIRouter(prefix="/api/v1/workflow", tags=["workflow"])
@@ -39,6 +40,10 @@ def _ok(payload: dict, message: str = "ok") -> SDLCResponse:
 def _raise_for(e: Exception) -> None:
     if isinstance(e, PermissionError):
         raise HTTPException(status_code=403, detail=str(e))
+    if isinstance(e, KeyError):
+        # KeyError is a LookupError subclass - this branch must come before
+        # the generic LookupError one below, or it gets swallowed into 409.
+        raise HTTPException(status_code=404, detail=f"File not found: {e.args[0]}")
     if isinstance(e, ValueError):
         raise HTTPException(status_code=404 if "Unknown task" in str(e) else 400, detail=str(e))
     if isinstance(e, LookupError):
@@ -54,8 +59,17 @@ def start_workflow(
     user: User = Depends(require_user),
     executor: GraphExecutor = Depends(get_executor),
 ) -> SDLCResponse:
+    # The composer UI sends a free-form `description` and no `requirements`.
+    # Seed the requirements with it verbatim so the `get_user_requirements`
+    # gate has real text to render, edit and approve - submitting an empty
+    # list to POST /requirements is rejected (min_length=1), which otherwise
+    # left a UI-started workflow permanently stuck at the first gate.
+    requirements = body.requirements
+    if not requirements and body.description and body.description.strip():
+        requirements = [body.description.strip()]
+
     result = executor.start_workflow(
-        body.project_name, body.requirements, owner_sub=user.sub, github_repo=body.github_repo
+        body.project_name, requirements, owner_sub=user.sub, github_repo=body.github_repo
     )
     return _ok(result, message="Workflow initialized. Provide requirements to continue.")
 
@@ -182,6 +196,46 @@ def download_artifact(
         db, owner_sub=user.sub, event_type="artifact_download", task_id=task_id, detail={"artifact": artifact}
     )
     return FileResponse(artifacts[artifact], filename=f"{task_id}_{artifact}")
+
+
+@router.get("/{task_id}/files", response_model=CodeFilesResponse, summary="List generated code files")
+def list_code_files(
+    task_id: str,
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+) -> CodeFilesResponse:
+    try:
+        result = executor.get_updated_state(task_id, owner_sub=user.sub)
+    except (ValueError, PermissionError) as e:
+        _raise_for(e)
+
+    code = (result.get("state") or {}).get("code_generated") or ""
+    files = split_code_files(code) if code else {}
+    return CodeFilesResponse(
+        task_id=task_id,
+        files=[{"name": n, "content": c} for n, c in files.items()],
+    )
+
+
+@router.post(
+    "/{task_id}/files/{filename:path}",
+    response_model=CodeFilesResponse,
+    summary="Save an edited generated code file",
+)
+@limiter.limit("30/minute")
+def save_code_file(
+    request: Request,
+    task_id: str,
+    filename: str,
+    body: FileSaveInput,
+    user: User = Depends(require_user),
+    executor: GraphExecutor = Depends(get_executor),
+) -> CodeFilesResponse:
+    try:
+        files = executor.save_code_file(task_id, filename, body.content, owner_sub=user.sub)
+    except (ValueError, PermissionError, KeyError) as e:
+        _raise_for(e)
+    return CodeFilesResponse(task_id=task_id, files=files)
 
 
 @router.get("/{task_id}/stream", summary="SSE progress stream")

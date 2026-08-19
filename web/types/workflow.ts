@@ -163,6 +163,14 @@ export interface ArtifactEntry extends Artifact {
   workflowStatus: WorkflowStatus;
 }
 
+/** One file parsed out of the backend's `state.code_generated` "# FILE:"
+ * blob (`GET`/`POST .../files`). `name` is a full relative path and may
+ * contain `/` (e.g. "models/user.py"). */
+export interface GeneratedFile {
+  name: string;
+  content: string;
+}
+
 export interface UserProfile {
   id: string;
   name: string;

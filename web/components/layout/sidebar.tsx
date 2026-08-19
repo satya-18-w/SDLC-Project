@@ -192,7 +192,7 @@ export function Sidebar({
             <TooltipTrigger asChild>
               <button
                 onClick={() => navigate("/settings")}
-                className="flex w-full justify-center rounded-full"
+                className="flex w-full justify-center rounded-full transition-colors hover:bg-accent"
               >
                 <Avatar className="size-7">
                   <AvatarFallback>{user?.avatarInitials ?? "U"}</AvatarFallback>

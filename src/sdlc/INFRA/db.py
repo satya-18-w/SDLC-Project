@@ -1,11 +1,4 @@
-"""SQLAlchemy engine/session wiring for the auth + long-term persistence layer.
-
-Defaults to a local SQLite file so the app runs with zero external
-dependencies in dev/test; set ``DATABASE_URL`` to point at Postgres in
-staging/production (the ORM models are dialect-agnostic).
-"""
 from __future__ import annotations
-
 import os
 from collections.abc import Iterator
 from functools import lru_cache
@@ -35,14 +28,6 @@ def get_sessionmaker() -> sessionmaker:
 
 
 def init_db() -> None:
-    """Create all tables that don't exist yet (dev/test convenience).
-
-    Production Postgres deployments should manage schema via versioned
-    migrations instead; this call stays additive and non-destructive either
-    way. Includes `memory_facts` (docs/MEMORY.md) - stored portably as a
-    JSON-encoded embedding column rather than a native pgvector column, see
-    `INFRA/models.py::MemoryFact` for why.
-    """
     from src.sdlc.INFRA import models  # noqa: F401 - registers models on Base
 
     Base.metadata.create_all(bind=get_engine())

@@ -19,7 +19,7 @@ function ProjectPageContent({ taskId }: { taskId: string }) {
 export default function ProjectPage() {
   const params = useParams<{ id: string }>();
   return (
-    <Suspense fallback={<AppShell><WorkflowView taskId={params.id} /></AppShell>}>
+    <Suspense fallback={<AppShell><div /></AppShell>}>
       <ProjectPageContent taskId={params.id} />
     </Suspense>
   );

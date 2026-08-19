@@ -2,6 +2,7 @@ import type {
   AgentActivity,
   Artifact,
   ArtifactEntry,
+  GeneratedFile,
   ProjectSummary,
   Review,
   ReviewType,
@@ -20,7 +21,12 @@ import {
   REVIEW_META,
   type Step,
 } from "@/lib/workflow-definition";
-import { buildArtifact, requirementsMarkdown, requirementsSummary } from "./content";
+import {
+  buildArtifact,
+  buildGeneratedFiles,
+  requirementsMarkdown,
+  requirementsSummary,
+} from "./content";
 
 /* ------------------------------------------------------------------ */
 /* Internal engine state                                               */
@@ -52,6 +58,7 @@ interface EngineWorkflow {
   reviews: Review[];
   activity: AgentActivity[];
   artifacts: Artifact[];
+  files: GeneratedFile[];
   activitySeq: number;
   activeStepId: string | null;
   error?: string;
@@ -159,6 +166,7 @@ export class MockWorkflowEngine {
       reviews: [],
       activity: [],
       artifacts: [],
+      files: [],
       activitySeq: 0,
       activeStepId: null,
     };
@@ -256,6 +264,19 @@ export class MockWorkflowEngine {
     this.persist();
   }
 
+  async listCodeFiles(taskId: string): Promise<GeneratedFile[]> {
+    return this.require(taskId).files.map((f) => ({ ...f }));
+  }
+
+  async saveCodeFile(taskId: string, filename: string, content: string): Promise<GeneratedFile[]> {
+    const wf = this.require(taskId);
+    const file = wf.files.find((f) => f.name === filename);
+    if (!file) throw new Error(`Unknown file: ${filename}`);
+    file.content = content;
+    this.persist();
+    return wf.files.map((f) => ({ ...f }));
+  }
+
   listProjects(): ProjectSummary[] {
     const projects: ProjectSummary[] = [];
     this.store.forEach((wf) => projects.push(this.toProject(wf)));
@@ -333,6 +354,9 @@ export class MockWorkflowEngine {
       existing.updatedAt = Date.now();
     } else {
       wf.artifacts.push(built);
+    }
+    if (stage === "code") {
+      wf.files = buildGeneratedFiles(wf.projectName, built.content);
     }
   }
 

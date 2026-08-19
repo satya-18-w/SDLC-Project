@@ -10,9 +10,16 @@ class SDLCRequest(BaseModel):
         description="Name of the project",
         json_schema_extra={"example": "Ecommerce platform"},
     )
+    description: Optional[str] = Field(
+        None,
+        description="Free-form project brief. Seeds the initial requirements verbatim when "
+        "`requirements` is omitted, so the first review gate has something to show and edit.",
+        json_schema_extra={"example": "I want to build an ecommerce platform with checkout"},
+    )
     requirements: Optional[list[str]] = Field(
         None,
-        description="Optional list of requirements; required before user-story generation",
+        description="Optional list of requirements; required before user-story generation. "
+        "Takes precedence over `description` when both are supplied.",
         json_schema_extra={
             "example": ["User can browse products", "User can add to cart and checkout"]
         },
@@ -49,4 +56,11 @@ class ReviewInput(BaseModel):
         json_schema_extra={
             "example": "The user stories need to be more specific to the project"
         },
+    )
+
+
+class FileSaveInput(BaseModel):
+    content: str = Field(
+        ...,
+        description="Full replacement content for the file - overwrites the previous content entirely",
     )

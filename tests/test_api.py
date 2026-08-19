@@ -17,6 +17,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from src.sdlc.api import dependencies  # noqa: E402
 from src.sdlc.api.main import app  # noqa: E402
+from src.sdlc.api.rate_limit import limiter  # noqa: E402
 from src.sdlc.AUTH.deps import SESSION_COOKIE, SessionService  # noqa: E402
 from src.sdlc.INFRA.db import Base, get_db  # noqa: E402
 from src.sdlc.utils import constants as C  # noqa: E402
@@ -51,6 +52,17 @@ def _use_isolated_db():
     app.dependency_overrides[get_db] = _override_get_db
     yield
     app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.fixture(autouse=True)
+def _reset_limiter_state():
+    # slowapi's in-memory limits storage persists across requests within a
+    # process, so this module's own many /workflow/start calls (well past
+    # its 20/minute cap) would otherwise carry over and start 429ing
+    # whichever test file happens to run next in the same pytest session.
+    # Same pattern as test_rate_limit.py's own fixture.
+    limiter.reset()
+    yield
 
 
 # Rebuild the executor deterministically against the mock LLM.
@@ -177,6 +189,91 @@ def test_artifact_download():
 
     r = client.get(f"/api/v1/workflow/{tid}/artifacts/DoesNotExist")
     assert r.status_code == 404
+
+
+def _reach_code_review(project_name: str) -> str:
+    """Walks a task far enough (past generate_code) that `code_generated` is
+    populated, without approving the code_review gate itself."""
+    tid = client.post("/api/v1/workflow/start", json={"project_name": project_name}).json()["task_id"]
+    client.post(f"/api/v1/workflow/{tid}/requirements", json={"requirements": ["r"]})
+    for rt in (C.REVIEW_USER_STORIES, C.REVIEW_DESIGN_DOCUMENTS):
+        client.post(f"/api/v1/workflow/{tid}/review", json={"review_type": rt, "status": "approved"})
+    return tid
+
+
+def test_list_code_files_empty_before_code_generated():
+    tid = client.post("/api/v1/workflow/start", json={"project_name": "NoCode"}).json()["task_id"]
+    r = client.get(f"/api/v1/workflow/{tid}/files")
+    assert r.status_code == 200
+    assert r.json()["files"] == []
+
+
+def test_list_code_files_returns_generated_files():
+    tid = _reach_code_review("Files")
+    r = client.get(f"/api/v1/workflow/{tid}/files")
+    assert r.status_code == 200
+    files = r.json()["files"]
+    # MockLLM's canned response has no "# FILE:" markers, so split_code_files
+    # falls back to a single main.py - a real provider would return several.
+    assert files == [{"name": "main.py", "content": files[0]["content"]}]
+    assert files[0]["content"]
+
+
+def test_save_code_file_persists_without_advancing_graph():
+    tid = _reach_code_review("SaveFile")
+
+    # Leading/trailing blank lines are intentionally normalized away by the
+    # split/join round-trip (matching split_code_files's own behavior) - use
+    # content with none so both responses below are unambiguous.
+    r = client.post(f"/api/v1/workflow/{tid}/files/main.py", json={"content": "# edited\nprint(1)"})
+    assert r.status_code == 200, r.text
+    assert r.json()["files"] == [{"name": "main.py", "content": "# edited\nprint(1)"}]
+
+    # graph position unchanged - still parked at code_review, not advanced.
+    state = client.get(f"/api/v1/workflow/{tid}").json()["state"]
+    assert state["next_node"] == C.CODE_REVIEW
+
+    # re-fetch reflects the persisted edit (round-tripped through code_generated).
+    refetched = client.get(f"/api/v1/workflow/{tid}/files").json()["files"]
+    assert refetched == [{"name": "main.py", "content": "# edited\nprint(1)"}]
+
+
+def test_save_code_file_unknown_filename_returns_404():
+    tid = _reach_code_review("Unknown")
+    r = client.post(f"/api/v1/workflow/{tid}/files/does_not_exist.py", json={"content": "x"})
+    assert r.status_code == 404
+
+
+def test_save_code_file_before_code_generated_returns_404():
+    tid = client.post("/api/v1/workflow/start", json={"project_name": "TooEarly"}).json()["task_id"]
+    r = client.post(f"/api/v1/workflow/{tid}/files/main.py", json={"content": "x"})
+    assert r.status_code == 404
+
+
+def test_save_code_file_other_users_task_returns_403():
+    other = _authed_client(sub="files-other-user")
+    tid = _reach_code_review("Owner")
+    r = other.post(f"/api/v1/workflow/{tid}/files/main.py", json={"content": "x"})
+    assert r.status_code == 403
+
+
+def test_save_code_file_nested_filename():
+    """Exercises the {filename:path} route match for a name containing '/'.
+    MockLLM's own output always falls back to a flat main.py, so a nested
+    name is injected directly into the store first."""
+    from src.sdlc.cache.redis_cache import get_state_from_store, save_state_to_store
+
+    tid = _reach_code_review("Nested")
+    state = get_state_from_store(tid)
+    state["code_generated"] = "# FILE: models/user.py\nclass User: pass\n"
+    save_state_to_store(tid, state)
+
+    r = client.post(
+        f"/api/v1/workflow/{tid}/files/models/user.py",
+        json={"content": "class User:\n    id: int"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["files"] == [{"name": "models/user.py", "content": "class User:\n    id: int"}]
 
 
 def test_resume_returns_live_state():
